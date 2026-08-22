@@ -1,4 +1,4 @@
-import "./skeleton.css"
+import "../skeleton.css"
 
 export default function HistoryLoading() {
   return (

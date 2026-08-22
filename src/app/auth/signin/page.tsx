@@ -12,7 +12,7 @@ export default function SignInPage() {
 
   useEffect(() => {
     getProviders().then((providers) => {
-      setIsDev(!!providers["dev-sign-in"]);
+      setIsDev(!!providers?.["dev-sign-in"]);
     });
   }, []);
 
