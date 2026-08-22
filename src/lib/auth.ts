@@ -48,10 +48,11 @@ export function getAuthOptions() {
           },
         },
         from: process.env.EMAIL_FROM,
+        sendVerificationRequest,
       }),
     ],
     session: {
-      strategy: "database" as SessionStrategy,
+      strategy: "jwt" as SessionStrategy,
       maxAge: 30 * 24 * 60 * 60, // 30 days
     },
     pages: {
@@ -66,6 +67,7 @@ export function getAuthOptions() {
       },
     },
     secret: process.env.NEXTAUTH_SECRET,
+    url: process.env.NEXTAUTH_URL,
     debug: isDev,
   };
 }

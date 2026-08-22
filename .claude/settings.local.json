@@ -16,7 +16,12 @@
       "Bash(node -e \"const {NextRequest} = require\\('next/server'\\); console.log\\(!!NextRequest\\)\")",
       "Bash(npx tsc *)",
       "Bash(claude config *)",
-      "Bash(claude --version)"
+      "Bash(claude --version)",
+      "Bash(git diff *)",
+      "Bash(pkill -f \"next dev\")",
+      "Bash(taskkill /PID 12332 /F)",
+      "Bash(taskkill /PID 31196 /F)",
+      "Bash(taskkill /IM node.exe /F)"
     ]
   }
 }
