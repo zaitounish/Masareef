@@ -11,28 +11,26 @@ import type { SendVerificationRequestParams } from "next-auth/providers/email";
  *   EMAIL_SERVER_PASSWORD
  *   EMAIL_FROM
  */
+import { createTransport } from "nodemailer";
+
 export async function sendVerificationRequest(params: SendVerificationRequestParams) {
   const { identifier, url, provider, theme } = params;
   const { host } = new URL(url);
-
-  const result = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${provider.server.auth.pass}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      from: provider.from,
-      to: identifier,
-      subject: `Sign in to Masareef`,
-      html: html({ url, host, theme }),
-      text: text({ url, host }),
-    }),
+  
+  // NOTE: You must provide the transport options
+  const transport = createTransport(provider.server);
+  
+  const result = await transport.sendMail({
+    to: identifier,
+    from: provider.from,
+    subject: `Sign in to Masareef`,
+    text: text({ url, host }),
+    html: html({ url, host, theme }),
   });
-
-  if (!result.ok) {
-    const { message } = await result.json();
-    throw new Error(`Email (Resend) error: ${message}`);
+  
+  const failed = result.rejected.concat(result.pending).filter(Boolean);
+  if (failed.length) {
+    throw new Error(`Email (${failed.join(", ")}) could not be sent`);
   }
 }
 
