@@ -16,16 +16,17 @@ import { createTransport } from "nodemailer";
 export async function sendVerificationRequest(params: SendVerificationRequestParams) {
   const { identifier, url, provider, theme } = params;
   const { host } = new URL(url);
-  
+
   // Type assertion to bypass NextAuth's generic string|object type
   const server = provider.server as Record<string, any>;
-  
+
+
   // NOTE: You must provide the transport options
   const transport = createTransport({
     ...server,
     secure: Number(server.port) === 465,
   });
-  
+
   const result = await transport.sendMail({
     to: identifier,
     from: provider.from,
@@ -33,7 +34,7 @@ export async function sendVerificationRequest(params: SendVerificationRequestPar
     text: text({ url, host }),
     html: html({ url, host, theme }),
   });
-  
+
   const failed = result.rejected || [];
   if (failed.length) {
     throw new Error(`Email (${failed.join(", ")}) could not be sent`);
