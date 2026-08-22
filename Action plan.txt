@@ -1,0 +1,33 @@
+  Final Report — Masareef Audit & Fixes### ✅ Fully Resolved| Priority | Issue | Fix |
+
+  |----------|-------|-----|
+  | CRASH | toast.css imported as ./toast.css — resolved to wrong path, app wouldn't build | layout.tsx
+  → import "@/components/toast.css" |
+  | CRASH | middleware.ts used AUTH_SECRET ?? NEXTAUTH_SECRET but authOptions had no explicit secret —
+  sessions would always be invalid | auth.ts → added secret: process.env.NEXTAUTH_SECRET |
+  | WARN | MilestoneConfetti called setCelebrated/setBursting directly in the render phase — React error
+  and data loss with concurrent goals | Moved all mutations into useEffect with functional updates |
+  | WARN | createGoal/updateGoal accepted targetDate but never passed it to Prisma — date always null |
+  Spread pattern: ...(data.targetDate && { targetDate: new Date(data.targetDate) }) |
+  | WARN | Per-user Groq key flow was removed then fully restored | transcribe/extract routes now call
+  resolveKey() server-side using session → DB lookup; Settings UI re-enabled; store holds key |
+  | WARN | Dead code: src/proxy.ts (duplicate middleware) and nodemailer package (unused, emails go via
+  Resend REST API) | Both removed |
+  | WARN | LangChain TextSplitter/Document imported but never used in extract/route | Dead import line
+  removed from extract/route.ts |
+
+  ⚠️ One manual step remainingPrisma migration — targetDate field on Goal
+
+  The schema is already correct (prisma/schema.prisma line104 has targetDate DateTime?), but the
+  migration hasn't run — the database wasn't reachable.
+
+  Run when your PostgreSQL is up:
+  bashnpx prisma migrate dev --name add-goal-target-date
+  This is the only thing blocking the target-date feature end-to-end.
+
+  🔒 One security note for productionYour .env has
+  NEXTAUTH_SECRET="CHANGE_ME_run_openssl_rand_base64_32". It works locally, but before any deploy
+  generate a real value:
+
+  bashopenssl rand -base6432
+  and put it in .env.local (never commit secrets).

@@ -1,0 +1,96 @@
+export const CATEGORIES = [
+  "Food",
+  "Transportation",
+  "Lifestyle",
+  "Not a necessity",
+  "Sadqa",
+  "Not Settled",
+] as const;
+
+export type Category = (typeof CATEGORIES)[number];
+
+export const CATEGORY_COLORS: Record<Category, string> = {
+  Food: "#ffb783",
+  Transportation: "#4fdbc8",
+  Lifestyle: "#c0c1ff",
+  "Not a necessity": "#ffb4ab",
+  Sadqa: "#fbbf24",
+  "Not Settled": "#908fa0",
+};
+
+export interface Transaction {
+  id: string;
+  date: string;
+  amount: number;
+  description: string;
+  category: Category;
+  createdAt: string;
+}
+
+export interface SavingsGoal {
+  id: string;
+  title: string;
+  targetAmount: number;
+  currentAmount: number;
+  targetDate?: string;
+}
+
+export interface MonthlySettings {
+  income: number;
+  budget: number;
+  sadqaGoal: number;
+}
+
+export interface AppState {
+  transactions: Transaction[];
+  goals: SavingsGoal[];
+  monthlySettings: Record<string, MonthlySettings>;
+  groqKey: string;
+}
+
+export function monthKey(date: Date | string): string {
+  const d = typeof date === "string" ? new Date(date) : date;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  return `${y}-${m}`;
+}
+
+export function currentMonthKey(): string {
+  return monthKey(new Date());
+}
+
+export function monthLabel(key: string): string {
+  const [y, m] = key.split("-").map(Number);
+  const names = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+  ];
+  return `${names[m - 1]} ${y}`;
+}
+
+export function formatEGP(value: number): string {
+  return new Intl.NumberFormat("en-US", {
+    maximumFractionDigits: 0,
+  }).format(Math.round(value));
+}
+
+export function makeId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+export function emptyMonthlySettings(): MonthlySettings {
+  return { income: 0, budget: 0, sadqaGoal: 0 };
+}

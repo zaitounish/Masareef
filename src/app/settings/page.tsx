@@ -1,0 +1,377 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { useStore, useMonthTotals } from "@/lib/store";
+import { formatEGP, monthKey, monthLabel } from "@/lib/types";
+import { useTheme } from "@/lib/theme";
+
+export default function SettingsPage() {
+  const { state, setMonthlySettings, setGroqKey, addGoal, updateGoal, deleteGoal } = useStore();
+  const { theme, toggleTheme } = useTheme();
+  const [selectedMonth, setSelectedMonth] = useState(() => monthKey(new Date()));
+  const [income, setIncome] = useState("");
+  const [budget, setBudget] = useState("");
+  const [sadqaGoal, setSadqaGoal] = useState("");
+  const [groqKey, setGroqKeyInput] = useState(state.groqKey);
+
+  // Keep input in sync when store loads groqKey from DB
+  useEffect(() => { setGroqKeyInput(state.groqKey); }, [state.groqKey]);
+  const [savedFlash, setSavedFlash] = useState(false);
+  const [goalTitle, setGoalTitle] = useState("");
+  const [goalTarget, setGoalTarget] = useState("");
+  const [sweepGoalId, setSweepGoalId] = useState("");
+
+  const current = state.monthlySettings[selectedMonth];
+  const totals = useMonthTotals(selectedMonth);
+  const canSweep = totals.remaining > 0 && state.goals.length > 0;
+
+  const loadMonth = (month: string) => {
+    setSelectedMonth(month);
+    const s = state.monthlySettings[month];
+    setIncome(s ? String(s.income) : "");
+    setBudget(s ? String(s.budget) : "");
+    setSadqaGoal(s ? String(s.sadqaGoal) : "");
+  };
+
+  const handleSave = async () => {
+    const inc = Number(income) || 0;
+    const bud = Number(budget) || inc;
+    await setMonthlySettings(selectedMonth, {
+      income: inc,
+      budget: bud,
+      sadqaGoal: Number(sadqaGoal) || 0,
+    });
+    if (groqKey !== state.groqKey) {
+      await setGroqKey(groqKey.trim());
+    }
+    setSavedFlash(true);
+    setTimeout(() => setSavedFlash(false), 1800);
+  };
+
+  const handleAddGoal = async () => {
+    const target = Number(goalTarget);
+    if (!goalTitle.trim() || !target || target <= 0) return;
+    await addGoal({ title: goalTitle.trim(), targetAmount: target });
+    setGoalTitle("");
+    setGoalTarget("");
+    setSweepGoalId("");
+  };
+
+  const handleSweep = async () => {
+    if (!sweepGoalId || totals.remaining <= 0) return;
+    const goal = state.goals.find((g) => g.id === sweepGoalId);
+    if (goal) {
+      await updateGoal(sweepGoalId, {
+        currentAmount: goal.currentAmount + totals.remaining,
+      });
+    }
+  };
+
+  return (
+    <main className="flex-1 px-container-padding pt-md pb-[100px] flex flex-col gap-xl relative z-10 w-full">
+      <section>
+        <h2 className="font-headline-lg-mobile text-headline-lg-mobile text-on-surface mb-2">
+          Settings
+        </h2>
+        <p className="font-body-sm text-body-sm text-on-surface-variant">
+          Manage your profile and monthly targets
+        </p>
+      </section>
+
+      {/* Monthly Setup */}
+      <div className="glass-card rounded-xl p-lg flex flex-col gap-6">
+        <div>
+          <div className="flex justify-between items-center mb-4">
+            <h3 className="font-title-md text-title-md text-on-surface">Monthly Setup</h3>
+            <input
+              type="month"
+              value={selectedMonth}
+              onChange={(e) => e.target.value && loadMonth(e.target.value)}
+              className="bg-surface-container-high border border-outline-variant rounded-lg px-3 py-1 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+            />
+          </div>
+
+          <p className="font-body-sm text-body-sm text-on-surface-variant mb-4">
+            Since your salary fluctuates, you can set a specific income for this month
+            to track your pacing accurately.
+          </p>
+
+          <div className="flex flex-col gap-4">
+            <div>
+              <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+                INCOME FOR THIS MONTH (EGP)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={income}
+                onChange={(e) => setIncome(e.target.value)}
+                placeholder={current ? String(current.income) : "e.g. 50000"}
+                className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+              />
+            </div>
+
+            <div>
+              <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+                BUDGET THIS MONTH (EGP)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={budget}
+                onChange={(e) => setBudget(e.target.value)}
+                placeholder={current ? String(current.budget) : "Defaults to income"}
+                className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+              />
+            </div>
+
+            <div>
+              <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+                SADQA GOAL (EGP)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={sadqaGoal}
+                onChange={(e) => setSadqaGoal(e.target.value)}
+                placeholder={current ? String(current.sadqaGoal) : "e.g. 2000"}
+                className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="border-t border-outline-variant/30 pt-6">
+          <h3 className="font-title-md text-title-md text-on-surface mb-4">Integrations</h3>
+          <div>
+            <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+              GROQ API KEY
+            </label>
+            <input
+              type="password"
+              placeholder="gsk_..."
+              value={groqKey}
+              onChange={(e) => setGroqKeyInput(e.target.value)}
+              className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface font-mono-data text-mono-data focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+            />
+            <p className="font-body-sm text-body-sm text-on-surface-variant mt-2">
+              Used for voice-to-text AI transcription. Saved securely to your account.
+            </p>
+          </div>
+        </div>
+
+        {/* Theme Toggle */}
+        <div className="border-t border-outline-variant/30 pt-6">
+          <h3 className="font-title-md text-title-md text-on-surface mb-4">Appearance</h3>
+          <div className="flex items-center justify-between">
+            <div>
+              <h4 className="font-label-caps text-label-caps text-on-surface mb-1">
+                THEME
+              </h4>
+              <p className="font-body-sm text-body-sm text-on-surface-variant">
+                Choose your preferred color scheme
+              </p>
+            </div>
+            <button
+              onClick={toggleTheme}
+              className="relative w-14 h-8 rounded-full transition-colors duration-200 flex items-center justify-center p-0.5"
+              style={{
+                backgroundColor: theme === "light" ? "var(--color-primary)" : "var(--color-outline-variant)",
+              }}
+            >
+              <span
+                className="w-7 h-7 rounded-full bg-white shadow-md flex items-center justify-center transition-transform duration-200"
+                style={{
+                  transform: theme === "light" ? "translateX(100%)" : "translateX(0)",
+                }}
+              >
+                {theme === "light" ? (
+                  <span className="material-symbols-outlined text-[20px]" style={{ color: "var(--color-primary)" }}>
+                    light_mode
+                  </span>
+                ) : (
+                  <span className="material-symbols-outlined text-[20px]" style={{ color: "var(--color-outline)" }}>
+                    dark_mode
+                  </span>
+                )}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <button
+          onClick={handleSave}
+          className="w-full py-3 rounded-xl bg-primary text-on-primary font-bold shadow-[0px_10px_25px_-5px_rgba(192,193,255,0.5)] hover:brightness-110 transition-all mt-4 font-label-caps text-label-caps"
+        >
+          {savedFlash ? "Saved!" : "Save Settings"}
+        </button>
+      </div>
+
+      {/* Savings Goals */}
+      <div className="glass-card rounded-xl p-lg flex flex-col gap-6">
+        <h3 className="font-title-md text-title-md text-on-surface">Savings Goals</h3>
+
+        {state.goals.length > 0 && (
+          <div className="flex flex-col gap-4">
+            {state.goals.map((goal) => {
+              const percent =
+                goal.targetAmount > 0
+                  ? Math.min(100, Math.round((goal.currentAmount / goal.targetAmount) * 100))
+                  : 0;
+              return (
+                <div
+                  key={goal.id}
+                  className="bg-surface-container rounded-xl p-md border-t border-white/5"
+                >
+                  <div className="flex justify-between items-center gap-2">
+                    <div className="flex flex-col min-w-0">
+                      <span className="font-title-md text-title-md text-on-surface truncate">
+                        {goal.title}
+                      </span>
+                      <span className="font-mono-data text-mono-data text-on-surface-variant text-[12px]">
+                        {formatEGP(goal.currentAmount)} / {formatEGP(goal.targetAmount)} EGP
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      <span
+                        className={`font-label-caps text-label-caps ${
+                          percent >= 100
+                            ? "text-tertiary"
+                            : "text-secondary"
+                        }`}
+                      >
+                        {percent}%
+                      </span>
+                      <button
+                        onClick={async () => await deleteGoal(goal.id)}
+                        aria-label={`Delete ${goal.title}`}
+                        className="w-8 h-8 rounded-full flex items-center justify-center text-on-surface-variant/60 hover:text-error hover:bg-error/10 transition-colors"
+                      >
+                        <span className="material-symbols-outlined text-[18px]">
+                          delete
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                  <div className="mt-3 h-2.5 rounded-full bg-surface/70 overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-500"
+                      style={{
+                        width: `${percent}%`,
+                        background:
+                          percent >= 100
+                            ? "linear-gradient(90deg, #fbbf24, #ffb783)"
+                            : "linear-gradient(90deg, #4fdbc8, #c0c1ff)",
+                      }}
+                    ></div>
+                  </div>
+                  <div className="flex gap-2 mt-3">
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="Add EGP"
+                      className="flex-1 min-w-0 bg-surface border border-outline-variant rounded-lg px-3 py-2 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                      onKeyDown={async (e) => {
+                        if (e.key === "Enter") {
+                          const v = Number((e.target as HTMLInputElement).value);
+                          if (v > 0) {
+                            await updateGoal(goal.id, { currentAmount: goal.currentAmount + v });
+                            (e.target as HTMLInputElement).value = "";
+                          }
+                        }
+                      }}
+                    />
+                    <button
+                      onClick={async (e) => {
+                        const input = e.currentTarget
+                          .previousElementSibling as HTMLInputElement;
+                        const v = Number(input?.value);
+                        if (v > 0) {
+                          await updateGoal(goal.id, { currentAmount: goal.currentAmount + v });
+                          input.value = "";
+                        }
+                      }}
+                      className="px-4 py-2 rounded-lg bg-secondary-container text-on-secondary-container font-label-caps text-label-caps hover:brightness-110 transition-all flex-shrink-0"
+                    >
+                      Add
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Sweep remaining allowance */}
+        <div className="border-t border-outline-variant/30 pt-6 flex flex-col gap-3">
+          <div>
+            <h4 className="font-label-caps text-label-caps text-on-surface-variant mb-1">
+              SWEEP {monthLabel(selectedMonth).toUpperCase()} REMAINING ALLOWANCE
+            </h4>
+            <p className="font-body-sm text-body-sm text-on-surface-variant">
+              Unspent:{" "}
+              <span className="font-mono-data text-mono-data text-secondary">
+                {formatEGP(Math.max(0, totals.remaining))} EGP
+              </span>{" "}
+              — move it into a goal in one tap.
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <select
+              value={sweepGoalId}
+              onChange={(e) => setSweepGoalId(e.target.value)}
+              className="flex-1 min-w-0 bg-surface-container-high border border-outline-variant rounded-lg px-3 py-2 font-body-sm text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all appearance-none"
+            >
+              <option value="">Select goal...</option>
+              {state.goals.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.title}
+                </option>
+              ))}
+            </select>
+            <button
+              onClick={handleSweep}
+              disabled={!canSweep || !sweepGoalId}
+              className="px-4 py-2 rounded-lg bg-primary text-on-primary font-label-caps text-label-caps hover:brightness-110 transition-all disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
+            >
+              Sweep
+            </button>
+          </div>
+        </div>
+
+        {/* New goal */}
+        <div className="border-t border-outline-variant/30 pt-6 flex flex-col gap-3">
+          <h4 className="font-label-caps text-label-caps text-on-surface-variant">
+            NEW GOAL
+          </h4>
+          <div className="flex flex-col gap-2">
+            <input
+              type="text"
+              value={goalTitle}
+              onChange={(e) => setGoalTitle(e.target.value)}
+              placeholder="e.g. Ace's Monitor"
+              className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-3 py-2 font-body-sm text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+            />
+            <div className="flex gap-2">
+              <input
+                type="number"
+                min={0}
+                value={goalTarget}
+                onChange={(e) => setGoalTarget(e.target.value)}
+                placeholder="Target EGP"
+                className="flex-1 min-w-0 bg-surface-container-high border border-outline-variant rounded-lg px-3 py-2 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+              />
+              <button
+                onClick={handleAddGoal}
+                disabled={!goalTitle.trim() || !Number(goalTarget)}
+                className="px-4 py-2 rounded-lg bg-tertiary-container text-on-tertiary-container font-label-caps text-label-caps hover:brightness-110 transition-all disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
+              >
+                Add Goal
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  );
+}
