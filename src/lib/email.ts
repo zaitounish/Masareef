@@ -20,12 +20,28 @@ export async function sendVerificationRequest(params: SendVerificationRequestPar
   // Type assertion to bypass NextAuth's generic string|object type
   const server = provider.server as Record<string, any>;
 
+  console.log("[sendVerificationRequest] Sending magic link to:", identifier);
+  console.log("[sendVerificationRequest] Server config:", {
+    host: server.host,
+    port: server.port,
+    user: server.auth?.user,
+    from: provider.from,
+  });
 
   // NOTE: You must provide the transport options
   const transport = createTransport({
     ...server,
     secure: Number(server.port) === 465,
   });
+
+  // Verify connection before sending (helps catch config issues early)
+  try {
+    await transport.verify();
+    console.log("[sendVerificationRequest] SMTP connection verified");
+  } catch (verifyErr) {
+    console.error("[sendVerificationRequest] SMTP verify failed:", verifyErr);
+    throw new Error(`SMTP connection failed: ${verifyErr instanceof Error ? verifyErr.message : String(verifyErr)}`);
+  }
 
   const result = await transport.sendMail({
     to: identifier,
@@ -34,6 +50,8 @@ export async function sendVerificationRequest(params: SendVerificationRequestPar
     text: text({ url, host }),
     html: html({ url, host, theme }),
   });
+
+  console.log("[sendVerificationRequest] Email sent:", result.messageId);
 
   const failed = result.rejected || [];
   if (failed.length) {
