@@ -18,7 +18,10 @@ export async function sendVerificationRequest(params: SendVerificationRequestPar
   const { host } = new URL(url);
   
   // NOTE: You must provide the transport options
-  const transport = createTransport(provider.server);
+  const transport = createTransport({
+    ...provider.server,
+    secure: Number(provider.server.port) === 465,
+  });
   
   const result = await transport.sendMail({
     to: identifier,
