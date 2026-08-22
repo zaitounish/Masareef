@@ -48,7 +48,6 @@ export function getAuthOptions() {
           },
         },
         from: process.env.EMAIL_FROM,
-        sendVerificationRequest,
       }),
     ],
     session: {
