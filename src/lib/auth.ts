@@ -1,71 +1,74 @@
-import NextAuth, { type SessionStrategy, type Session, type User } from "next-auth";
+import NextAuth, { type SessionStrategy } from "next-auth";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import EmailProvider from "next-auth/providers/email";
 import CredentialsProvider from "next-auth/providers/credentials";
-import { prisma } from "@/lib/prisma";
 import { sendVerificationRequest } from "@/lib/email";
+import { prisma } from "@/lib/prisma";
 
-const isDev = process.env.NODE_ENV === "development";
+// Wrap in a getter so EMAIL_SERVER_* env vars are read at request time,
+// not at module-parse (build) time. This prevents undefined values from
+// being baked into the Vercel bundle.
+export function getAuthOptions() {
+  const isDev = process.env.NODE_ENV === "development";
 
-export const authOptions = {
-  adapter: PrismaAdapter(prisma),
-  providers: [
-    // Dev-only: sign in with any email (no password, no email send)
-    ...(isDev
-      ? [
-          CredentialsProvider({
-            name: "Dev Sign In",
-            credentials: {
-              email: { label: "Email", type: "email", placeholder: "dev@local" },
-            },
-            async authorize(credentials) {
-              if (!credentials?.email) return null;
-              const email = credentials.email as string;
-              let user = await prisma.user.findUnique({ where: { email } });
-              if (!user) {
-                user = await prisma.user.create({
-                  data: { email, name: email.split("@")[0] },
-                });
-              }
-              return { id: user.id, email: user.email, name: user.name };
-            },
-          }),
-        ]
-      : []),
-    // Production: Email magic link (configured via Resend SMTP in .env)
-    EmailProvider({
-      server: {
-        host: process.env.EMAIL_SERVER_HOST,
-        port: Number(process.env.EMAIL_SERVER_PORT),
-        auth: {
-          user: process.env.EMAIL_SERVER_USER,
-          pass: process.env.EMAIL_SERVER_PASSWORD,
+  return {
+    adapter: PrismaAdapter(prisma),
+    providers: [
+      // Dev-only: sign in with any email (no password, no email send)
+      ...(isDev
+        ? [
+            CredentialsProvider({
+              name: "Dev Sign In",
+              credentials: {
+                email: { label: "Email", type: "email", placeholder: "dev@local" },
+              },
+              async authorize(credentials) {
+                if (!credentials?.email) return null;
+                const email = credentials.email as string;
+                let user = await (prisma as any).user.findUnique({ where: { email } });
+                if (!user) {
+                  user = await (prisma as any).user.create({
+                    data: { email, name: email.split("@")[0] },
+                  });
+                }
+                return { id: user.id, email: user.email, name: user.name };
+              },
+            }),
+          ]
+        : []),
+      // Production: Email magic link — evaluated at request time so env vars
+      // are available even when not set during the build step on Vercel.
+      EmailProvider({
+        server: {
+          host: process.env.EMAIL_SERVER_HOST,
+          port: Number(process.env.EMAIL_SERVER_PORT),
+          auth: {
+            user: process.env.EMAIL_SERVER_USER,
+            pass: process.env.EMAIL_SERVER_PASSWORD,
+          },
         },
-      },
-      from: process.env.EMAIL_FROM,
-      sendVerificationRequest,
-    }),
-  ],
-  session: {
-    strategy: "database" as SessionStrategy,
-    maxAge: 30 * 24 * 60 * 60, // 30 days
-  },
-  pages: {
-    signIn: "/auth/signin",
-    verifyRequest: "/auth/verify-request",
-    error: "/auth/error",
-  },
-  callbacks: {
-    async session({ session, user }: { session: Session; user: User }) {
-      if (session.user) {
-        (session.user as { id: string }).id = user.id;
-      }
-      return session;
+        from: process.env.EMAIL_FROM,
+        sendVerificationRequest,
+      }),
+    ],
+    session: {
+      strategy: "database" as SessionStrategy,
+      maxAge: 30 * 24 * 60 * 60, // 30 days
     },
-  },
-  secret: process.env.NEXTAUTH_SECRET,
-  debug: process.env.NODE_ENV === "development",
-};
+    pages: {
+      signIn: "/auth/signin",
+      verifyRequest: "/auth/verify-request",
+      error: "/auth/error",
+    },
+    callbacks: {
+      async session({ session, user }: { session: any; user: any }) {
+        if (session.user) session.user.id = user.id;
+        return session;
+      },
+    },
+    secret: process.env.NEXTAUTH_SECRET,
+    debug: isDev,
+  };
+}
 
-const handler = NextAuth(authOptions);
-export { handler as GET, handler as POST };
+export const { GET, POST } = NextAuth(getAuthOptions());

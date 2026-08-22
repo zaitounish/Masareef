@@ -9,10 +9,14 @@ export default function SignInPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [isDev, setIsDev] = useState(false);
+  const [providersLoaded, setProvidersLoaded] = useState(false);
+  // Hoisted to component scope so handleSubmit can call setSuccess
+  const [success, setSuccess] = useState(false);
 
   useEffect(() => {
     getProviders().then((providers) => {
       setIsDev(!!providers?.["dev-sign-in"]);
+      setProvidersLoaded(true);
     });
   }, []);
 
@@ -32,11 +36,11 @@ export default function SignInPage() {
 
       if (result?.error) {
         setError("Something went wrong. Please try again.");
+      } else if (isDev) {
+        window.location.href = "/";
       } else {
-        // Dev: redirect immediately; Prod: show success screen
-        if (isDev) {
-          window.location.href = "/";
-        }
+        // Magic link sent — show the confirmation screen
+        setSuccess(true);
       }
     } catch {
       setError("Something went wrong. Please try again.");
@@ -45,10 +49,11 @@ export default function SignInPage() {
     }
   };
 
-  if (!isDev) {
-    // Production: keep original magic link flow
-    const [success, setSuccess] = useState(false);
+  // Don't flicker the wrong UI while providers are loading
+  if (!providersLoaded) return null;
 
+  if (!isDev) {
+    // Production: magic link flow — show success screen if email was sent
     if (success) {
       return (
         <main className="flex-1 flex flex-col items-center justify-center p-container-padding relative z-10">

@@ -1,12 +1,12 @@
 import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
+import { getAuthOptions } from "@/lib/auth";
 
 /**
  * Wrapper around getServerSession for the app's auth options.
  * Use this to get the session in server components and API routes.
  */
 export async function auth() {
-  return getServerSession(authOptions);
+  return getServerSession(getAuthOptions());
 }
 
 /**

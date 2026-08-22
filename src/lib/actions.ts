@@ -57,6 +57,7 @@ function serializeGoal(g: {
   title: string;
   targetAmount: number;
   currentAmount: number;
+  targetDate: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }) {
@@ -64,6 +65,7 @@ function serializeGoal(g: {
     ...g,
     targetAmount: Number(g.targetAmount),
     currentAmount: Number(g.currentAmount),
+    targetDate: g.targetDate ? g.targetDate.toISOString() : undefined,
   };
 }
 

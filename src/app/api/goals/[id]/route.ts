@@ -10,6 +10,7 @@ function serializeGoal(g: {
   title: string;
   targetAmount: number;
   currentAmount: number;
+  targetDate: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }) {
@@ -17,13 +18,14 @@ function serializeGoal(g: {
     ...g,
     targetAmount: Number(g.targetAmount),
     currentAmount: Number(g.currentAmount),
+    targetDate: g.targetDate ? g.targetDate.toISOString() : undefined,
   };
 }
 
 /**
  * PATCH /api/goals/[id]
  * Updates a goal owned by the authenticated user.
- * Body: { title?, targetAmount?, currentAmount? }
+ * Body: { title?, targetAmount?, currentAmount?, targetDate? }
  */
 export async function PATCH(
   req: Request,
@@ -37,7 +39,7 @@ export async function PATCH(
 
   try {
     const body = await req.json();
-    const { title, targetAmount, currentAmount } = body;
+    const { title, targetAmount, currentAmount, targetDate } = body;
 
     const existing = await prisma.goal.findUnique({ where: { id } });
     if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -47,6 +49,7 @@ export async function PATCH(
     if (title) updateData.title = title;
     if (typeof targetAmount === "number") updateData.targetAmount = targetAmount;
     if (typeof currentAmount === "number") updateData.currentAmount = currentAmount;
+    if (targetDate !== undefined) updateData.targetDate = targetDate ? new Date(targetDate) : null;
 
     if (Object.keys(updateData).length === 0) {
       return NextResponse.json({ error: "No fields to update" }, { status: 400 });
