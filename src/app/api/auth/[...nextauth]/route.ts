@@ -1,4 +1,4 @@
 import NextAuth from "next-auth";
 import { getAuthOptions } from "@/lib/auth";
-const { GET, POST } = NextAuth(getAuthOptions());
-export { GET, POST };
+const handler = NextAuth(getAuthOptions());
+export { handler as GET, handler as POST };
