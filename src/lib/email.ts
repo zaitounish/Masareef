@@ -17,10 +17,13 @@ export async function sendVerificationRequest(params: SendVerificationRequestPar
   const { identifier, url, provider, theme } = params;
   const { host } = new URL(url);
   
+  // Type assertion to bypass NextAuth's generic string|object type
+  const server = provider.server as Record<string, any>;
+  
   // NOTE: You must provide the transport options
   const transport = createTransport({
-    ...provider.server,
-    secure: Number(provider.server.port) === 465,
+    ...server,
+    secure: Number(server.port) === 465,
   });
   
   const result = await transport.sendMail({
@@ -31,7 +34,7 @@ export async function sendVerificationRequest(params: SendVerificationRequestPar
     html: html({ url, host, theme }),
   });
   
-  const failed = result.rejected.concat(result.pending).filter(Boolean);
+  const failed = result.rejected || [];
   if (failed.length) {
     throw new Error(`Email (${failed.join(", ")}) could not be sent`);
   }
