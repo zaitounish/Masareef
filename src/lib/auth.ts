@@ -64,12 +64,14 @@ export function getAuthOptions() {
       async jwt({ token, user }: { token: any; user?: any }) {
         if (user) {
           token.id = user.id;
+          token.currency = (user as any).currency;
         }
         return token;
       },
       async session({ session, token }: { session: any; token: any }) {
         if (session.user && token) {
           session.user.id = token.id;
+          session.user.currency = token.currency;
         }
         return session;
       },

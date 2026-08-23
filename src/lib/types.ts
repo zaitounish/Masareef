@@ -85,6 +85,14 @@ export function formatAmount(value: number): string {
   }).format(Math.round(value));
 }
 
+export function formatEGP(value: number): string {
+  return new Intl.NumberFormat("en-EG", {
+    style: "currency",
+    currency: "EGP",
+    maximumFractionDigits: 0,
+  }).format(Math.round(value));
+}
+
 export function makeId(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
     return crypto.randomUUID();
