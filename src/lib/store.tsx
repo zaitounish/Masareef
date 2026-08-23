@@ -29,7 +29,6 @@ import {
   createGoal,
   updateGoal,
   deleteGoal,
-  deleteGoal,
   getGroqKey,
   updateGroqKey,
   getCurrency,
