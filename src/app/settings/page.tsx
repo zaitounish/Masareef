@@ -3,11 +3,12 @@
 import React, { useEffect, useState } from "react";
 import { useStore, useMonthTotals } from "@/lib/store";
 import { formatAmount, monthKey, monthLabel } from "@/lib/types";
+import { createCategory, deleteCategory, getCategories } from "@/lib/actions";
 import { useTheme } from "@/lib/theme";
 import { InstallPrompt } from "@/components/InstallPrompt";
 
 export default function SettingsPage() {
-  const { state, setMonthlySettings, setGroqKey, setGeminiKey, setCurrency: setStoreCurrency, addGoal, updateGoal, deleteGoal } = useStore();
+  const { state, setMonthlySettings, setGroqKey, setGeminiKey, setCurrency: setStoreCurrency, setCategories, addGoal, updateGoal, deleteGoal } = useStore();
   const { theme, toggleTheme } = useTheme();
   const [selectedMonth, setSelectedMonth] = useState(() => monthKey(new Date()));
   const [income, setIncome] = useState("");
@@ -25,6 +26,46 @@ export default function SettingsPage() {
   const [goalTitle, setGoalTitle] = useState("");
   const [goalTarget, setGoalTarget] = useState("");
   const [sweepGoalId, setSweepGoalId] = useState("");
+  const [newCategory, setNewCategory] = useState("");
+  const [managedCategories, setManagedCategories] = useState<
+    { id: string; name: string }[]
+  >([]);
+
+  const refreshCategories = async () => {
+    try {
+      const list = await getCategories();
+      setManagedCategories(list.map((c) => ({ id: c.id, name: c.name })));
+      setCategories(list.map((c) => c.name));
+    } catch (err) {
+      console.error("Failed to load categories:", err);
+    }
+  };
+
+  useEffect(() => {
+    refreshCategories();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleAddCategory = async () => {
+    const name = newCategory.trim();
+    if (!name) return;
+    try {
+      await createCategory({ name });
+      setNewCategory("");
+      await refreshCategories();
+    } catch (err) {
+      console.error("Failed to create category:", err);
+    }
+  };
+
+  const handleDeleteCategory = async (id: string) => {
+    try {
+      await deleteCategory(id);
+      await refreshCategories();
+    } catch (err) {
+      console.error("Failed to delete category:", err);
+    }
+  };
 
   const current = state.monthlySettings[selectedMonth];
   const totals = useMonthTotals(selectedMonth);
@@ -49,14 +90,11 @@ export default function SettingsPage() {
     if (groqKey !== state.groqKey) {
       await setGroqKey(groqKey.trim());
     }
-    if (groqKeyInput !== state.groqKey) {
-      await setGroqKey(groqKeyInput.trim());
+    if (geminiKeyInput !== state.geminiKey) {
+      await setGeminiKey(geminiKeyInput.trim());
     }
     if (currencyInput !== state.currency) {
       await setStoreCurrency(currencyInput.trim().toUpperCase() || "EGP");
-    }
-    if (geminiKeyInput !== state.geminiKey) {
-      await setGeminiKey(geminiKeyInput.trim());
     }
     setSavedFlash(true);
     setTimeout(() => setSavedFlash(false), 1800);
@@ -183,7 +221,7 @@ export default function SettingsPage() {
             <input
               type="password"
               placeholder="AIza..."
-              value={state.geminiKey}
+              value={geminiKeyInput}
               onChange={(e) => setGeminiKeyInput(e.target.value)}
               className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface font-mono-data text-mono-data focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
             />
@@ -197,49 +235,47 @@ export default function SettingsPage() {
         <div className="border-t border-outline-variant/30 pt-6">
           <h3 className="font-title-md text-title-md text-on-surface mb-4">Categories</h3>
           <div className="flex flex-col gap-4">
-            <div>
-              <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                CATEGORY NAME
-              </label>
+            <div className="flex gap-2">
               <input
                 type="text"
                 placeholder="e.g. Food, Transportation"
+                value={newCategory}
+                onChange={(e) => setNewCategory(e.target.value)}
+                onKeyDown={async (e) => {
+                  if (e.key === "Enter") await handleAddCategory();
+                }}
                 className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-                defaultValue=""
               />
+              <button
+                onClick={handleAddCategory}
+                disabled={!newCategory.trim()}
+                className="px-4 py-2 rounded-lg bg-primary text-on-primary font-label-caps text-label-caps hover:brightness-110 transition-all disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
+              >
+                Add Category
+              </button>
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              {state.categories.map((cat) => (
-                <div key={cat} className="flex items-center gap-2">
+              {managedCategories.map((cat) => (
+                <div key={cat.id} className="flex items-center gap-2">
                   <span
                     className={`px-3 py-1 rounded text-[10px] font-label-caps ${
-                      cat === "Not Settled"
+                      cat.name === "Not Settled"
                         ? "bg-secondary/20 text-secondary"
                         : "bg-surface-container-high text-on-surface"
                     }`}
                   >
-                    {cat}
+                    {cat.name}
                   </span>
                   <button
-                    onClick={() => {
-                      // TODO: delete category
-                    }}
-                    className="w-3 h-3 rounded-full bg-error/20 text-error flex items-center justify-center transition-colors"
-                    aria-label={`Remove ${cat} category`}
+                    onClick={() => handleDeleteCategory(cat.id)}
+                    className="w-5 h-5 rounded-full flex items-center justify-center text-on-surface-variant/60 hover:text-error hover:bg-error/10 transition-colors"
+                    aria-label={`Remove ${cat.name} category`}
                   >
-                    <span className="material-symbols-outlined text-[10px]">close</span>
+                    <span className="material-symbols-outlined text-[12px]">close</span>
                   </button>
                 </div>
               ))}
-              <div>
-                <button
-                  className="w-full py-2 rounded-lg bg-primary text-on-primary font-label-caps text-label-caps hover:brightness-110 transition-all"
-                  disabled={!document.activeElement?.parentElement?.parentElement?.parentElement?.childNodes[0]?.value}
-                >
-                  Add Category
-                </button>
-              </div>
             </div>
           </div>
         </div>

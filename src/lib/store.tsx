@@ -33,6 +33,9 @@ import {
   deleteGoal,
   getGroqKey,
   updateGroqKey,
+  getGeminiKey,
+  updateGeminiKey,
+  getCategories,
   getCurrency,
   updateCurrency,
 } from "./actions";
@@ -134,6 +137,7 @@ export interface StoreApi {
   setGroqKey: (key: string) => Promise<void>;
   setGeminiKey: (key: string) => Promise<void>;
   setCurrency: (currency: string) => Promise<void>;
+  setCategories: (categories: Category[]) => void;
 }
 
 const StoreContext = createContext<StoreApi | null>(null);
@@ -156,10 +160,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     
     async function load() {
       try {
-        const [txsResult, goalsResult, groqKeyResult, currencyResult, categoriesResult] = await Promise.allSettled([
+        const [txsResult, goalsResult, groqKeyResult, geminiKeyResult, currencyResult, categoriesResult] = await Promise.allSettled([
           getTransactions(),
           getGoals(),
           getGroqKey(),
+          getGeminiKey(),
           getCurrency(),
           getCategories(),
         ]);
@@ -170,6 +175,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           goalsResult.status === "fulfilled" ? goalsResult.value : [];
         const groqKeyValue =
           groqKeyResult.status === "fulfilled" ? groqKeyResult.value : "";
+        const geminiKeyValue =
+          geminiKeyResult.status === "fulfilled" ? geminiKeyResult.value : "";
         const currencyValue =
           currencyResult.status === "fulfilled" ? currencyResult.value : "EGP";
 
@@ -217,8 +224,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             goals: goalsList,
             monthlySettings: settingsMap,
             groqKey: groqKeyValue,
+            geminiKey: geminiKeyValue,
             currency: currencyValue,
-            categories: categoriesResult.status === "fulfilled" ? categoriesResult.value : [],
+            categories:
+              categoriesResult.status === "fulfilled"
+                ? categoriesResult.value.map((c) => c.name)
+                : [],
           },
         });
       } catch (err) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { signIn } from "next-auth/react";
 import { getProviders } from "next-auth/react";
 
@@ -12,12 +12,15 @@ export default function SignInPage() {
   const [providersLoaded, setProvidersLoaded] = useState(false);
   // Hoisted to component scope so handleSubmit can call setSuccess
   const [success, setSuccess] = useState(false);
+  const [signInUrl, setSignInUrl] = useState("");
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     getProviders().then((providers) => {
       setIsDev(!!providers?.["dev-sign-in"]);
       setProvidersLoaded(true);
     });
+    setSignInUrl(`${window.location.origin}/auth/signin`);
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -49,12 +52,11 @@ export default function SignInPage() {
     }
   };
 
-  const handleCopyLink = async (e: React.MouseEvent) => {
-    e.preventDefault();
-    const link = "https://yourdomain.com/auth/signin";
+  const handleCopyLink = async () => {
+    const link = signInUrl || `${window.location.origin}/auth/signin`;
     try {
       await navigator.clipboard.writeText(link);
-      // Could show a transient success state here
+      setCopied(true);
     } catch {
       // Fallback for older iOS
       const textArea = document.createElement("textarea");
@@ -65,7 +67,9 @@ export default function SignInPage() {
       textArea.select();
       document.execCommand("copy");
       document.body.removeChild(textArea);
+      setCopied(true);
     }
+    setTimeout(() => setCopied(false), 2000);
   };
 
   // Don't flicker the wrong UI while providers are loading
@@ -132,26 +136,35 @@ export default function SignInPage() {
               {loading ? "Sending..." : "Send Magic Link"}
             </button>
 
-            {/* Fallback link for iOS users who can't tap the button */}
-            <div className="mt-4 text-center text-body-sm text-on-surface-variant">
-              <p className="font-body-sm text-body-sm text-on-surface-variant">
-                <span className="material-symbols-outlined text-[20px] text-secondary mr-2">
-                  link
+            {/* Visible link + copy icon for users who can't tap the button */}
+            <div className="mt-2 pt-4 border-t border-outline-variant/30">
+              <p className="font-label-caps text-label-caps text-on-surface-variant mb-2">
+                CAN'T TAP THE BUTTON? COPY THIS LINK
+              </p>
+              <div className="flex items-center gap-2 bg-surface-container-high border border-outline-variant rounded-lg pl-3 pr-1.5 py-1.5">
+                <span className="flex-1 min-w-0 font-mono-data text-[11px] text-on-surface break-all select-all">
+                  {signInUrl || "https://masareef-zaitounish.vercel.app/auth/signin"}
                 </span>
-                <a
-                  href="https://yourdomain.com/auth/signin"
-                  id="magic-link-copy"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline text-primary hover:text-primary/90 focus:outline-none focus:text-primary/90"
+                <button
+                  type="button"
                   onClick={handleCopyLink}
+                  className={`w-10 h-10 flex-shrink-0 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                    copied
+                      ? "bg-secondary/20 text-secondary"
+                      : "bg-primary/10 text-primary active:bg-primary/25"
+                  }`}
+                  aria-label="Copy sign-in link to clipboard"
                 >
-                  Copy magic link
-                </a>
-              </p>
-              <p className="font-xs text-xs text-on-surface-variant/60 mt-1">
-                If button doesn't work, open link in Safari
-              </p>
+                  <span className="material-symbols-outlined text-[20px]">
+                    {copied ? "check" : "content_copy"}
+                  </span>
+                </button>
+              </div>
+              {copied && (
+                <p className="text-xs text-secondary mt-1.5">
+                  Copied! Paste it into your browser's address bar.
+                </p>
+              )}
             </div>
           </form>
         </div>

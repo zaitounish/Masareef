@@ -2,7 +2,7 @@
 
 import React, { useState, useRef } from "react";
 import { useStore } from "@/lib/store";
-import { Category } from "@/lib/types";
+import { Category, DEFAULT_CATEGORIES } from "@/lib/types";
 
 type ExpenseData = {
   Amount: number;
@@ -345,19 +345,14 @@ export default function AddExpensePage() {
                 }
                 className="w-full bg-surface border border-outline-variant rounded-lg px-4 py-3 font-body-sm text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all appearance-none"
               >
-                {state.categories.length > 0 ? (
-                  state.categories.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))
-                ) : (
-                  DEFAULT_CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat} defaultSelected>
-                      {cat}
-                    </option>
-                  ))
-                )}
+                {(state.categories.length > 0
+                  ? state.categories
+                  : DEFAULT_CATEGORIES
+                ).map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -405,9 +400,12 @@ function ManualForm({
   onCancel: () => void;
   onSave: (data: ExpenseData) => void;
 }) {
+  const { state } = useStore();
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
-  const [category, setCategory] = useState<Category>(state.categories[0] || "Food");
+  const [category, setCategory] = useState<Category>(
+    (state.categories.length > 0 ? state.categories[0] : DEFAULT_CATEGORIES[0]) as Category
+  );
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
 
   const submit = () => {
@@ -463,18 +461,11 @@ function ManualForm({
           onChange={(e) => setCategory(e.target.value as Category)}
           className="w-full bg-surface border border-outline-variant rounded-lg px-4 py-3 font-body-sm text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all appearance-none"
         >
-          {state.categories.map((cat) => (
+          {(state.categories.length > 0 ? state.categories : DEFAULT_CATEGORIES).map((cat) => (
             <option key={cat} value={cat}>
               {cat}
             </option>
           ))}
-          {state.categories.length === 0 && (
-            DEFAULT_CATEGORIES.map((cat) => (
-              <option key={cat} value={cat} defaultSelected>
-                {cat}
-              </option>
-            ))}
-          )}
         </select>
       </div>
 

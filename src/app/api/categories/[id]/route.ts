@@ -14,15 +14,16 @@ async function requireAuth() {
 
 export async function PATCH(
   req: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const userId = await requireAuth();
+    const { id } = await params;
     const body = await req.json();
     const { name, color, isDefault } = body;
 
     const category = await prisma.category.findFirst({
-      where: { id: params.id, userId },
+      where: { id, userId },
     });
 
     if (!category) {
@@ -43,7 +44,7 @@ export async function PATCH(
     }
 
     const updated = await prisma.category.update({
-      where: { id: params.id },
+      where: { id },
       data: {
         name: name !== undefined ? name : category.name,
         color: color !== undefined ? color : category.color,
@@ -63,13 +64,14 @@ export async function PATCH(
 
 export async function DELETE(
   req: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const userId = await requireAuth();
+    const { id } = await params;
 
     const category = await prisma.category.findFirst({
-      where: { id: params.id, userId },
+      where: { id, userId },
     });
 
     if (!category) {
@@ -90,7 +92,7 @@ export async function DELETE(
     }
 
     await prisma.category.delete({
-      where: { id: params.id },
+      where: { id },
     });
 
     return NextResponse.json({ success: true });

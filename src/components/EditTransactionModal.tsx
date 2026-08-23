@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { useStore } from "@/lib/store";
-import { Transaction, Category, formatEGP } from "@/lib/types";
+import { Transaction, Category, DEFAULT_CATEGORIES } from "@/lib/types";
 
 interface EditTransactionModalProps {
   transaction: Transaction;
@@ -10,20 +10,12 @@ interface EditTransactionModalProps {
 }
 
 export function EditTransactionModal({ transaction, onClose }: EditTransactionModalProps) {
-  const { state, updateTransaction, deleteTransaction, setCategories } = useStore();
+  const { state, updateTransaction, deleteTransaction } = useStore();
   const [amount, setAmount] = useState(String(transaction.amount));
   const [description, setDescription] = useState(transaction.description);
   const [category, setCategory] = useState<Category>(transaction.category);
   const [date, setDate] = useState(transaction.date);
   const [saving, setSaving] = useState(false);
-
-  // Load categories from store on mount
-  useEffect(() => {
-    const loadCategories = async () => {
-      const fetched = await setCategories?.();
-    };
-    loadCategories();
-  }, [setCategories]);
 
   // Close on Escape key
   useEffect(() => {
@@ -135,13 +127,11 @@ export function EditTransactionModal({ transaction, onClose }: EditTransactionMo
                   onChange={(e) => setCategory(e.target.value as Category)}
                   className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-3 py-3 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
                 >
-                  {state.categories.map((cat) => (
+                  {(state.categories.length > 0
+                    ? state.categories
+                    : DEFAULT_CATEGORIES
+                  ).map((cat) => (
                     <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                  {DEFAULT_CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat} defaultSelected>
                       {cat}
                     </option>
                   ))}

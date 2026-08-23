@@ -46,6 +46,7 @@ export interface AppState {
   goals: SavingsGoal[];
   monthlySettings: Record<string, MonthlySettings>;
   groqKey: string;
+  geminiKey: string;
   currency: string;
   categories: Category[];
 }
