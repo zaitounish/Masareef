@@ -27,6 +27,7 @@ model User {
   monthlySettings MonthlySettings[]
   goals           Goal[]
   groqKey         String?
+  geminiKey       String?
   currency        String            @default("EGP")
 }
 

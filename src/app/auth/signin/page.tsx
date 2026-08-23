@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { signIn } from "next-auth/react";
 import { getProviders } from "next-auth/react";
 
@@ -46,6 +46,25 @@ export default function SignInPage() {
       setError("Something went wrong. Please try again.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleCopyLink = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    const link = "https://yourdomain.com/auth/signin";
+    try {
+      await navigator.clipboard.writeText(link);
+      // Could show a transient success state here
+    } catch {
+      // Fallback for older iOS
+      const textArea = document.createElement("textarea");
+      textArea.value = link;
+      textArea.style.position = "fixed";
+      textArea.style.opacity = "0";
+      document.body.appendChild(textArea);
+      textArea.select();
+      document.execCommand("copy");
+      document.body.removeChild(textArea);
     }
   };
 
@@ -108,10 +127,32 @@ export default function SignInPage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3 rounded-xl bg-primary text-on-primary font-bold shadow-[0px_10px_25px_-5px_rgba(192,193,255,0.5)] hover:brightness-110 transition-all font-label-caps text-label-caps disabled:opacity-50"
+              className="w-full py-4 rounded-xl bg-primary text-on-primary font-bold shadow-[0px_10px_25px_-5px_rgba(192,193,255,0.5)] hover:brightness-110 transition-all font-label-caps text-label-caps disabled:opacity-50 cursor-pointer"
             >
               {loading ? "Sending..." : "Send Magic Link"}
             </button>
+
+            {/* Fallback link for iOS users who can't tap the button */}
+            <div className="mt-4 text-center text-body-sm text-on-surface-variant">
+              <p className="font-body-sm text-body-sm text-on-surface-variant">
+                <span className="material-symbols-outlined text-[20px] text-secondary mr-2">
+                  link
+                </span>
+                <a
+                  href="https://yourdomain.com/auth/signin"
+                  id="magic-link-copy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline text-primary hover:text-primary/90 focus:outline-none focus:text-primary/90"
+                  onClick={handleCopyLink}
+                >
+                  Copy magic link
+                </a>
+              </p>
+              <p className="font-xs text-xs text-on-surface-variant/60 mt-1">
+                If button doesn't work, open link in Safari
+              </p>
+            </div>
           </form>
         </div>
       </main>
