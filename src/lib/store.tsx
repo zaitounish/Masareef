@@ -7,6 +7,7 @@ import React, {
   useEffect,
   useMemo,
   useReducer,
+  useRef,
   useState,
 } from "react";
 import { useSession } from "next-auth/react";
@@ -131,11 +132,18 @@ const StoreContext = createContext<StoreApi | null>(null);
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [loaded, setLoaded] = useState(false);
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
+  const loadedForUser = useRef<string | null>(null);
 
-  // Load data from server on mount (wait for session)
+  // Load data from server once the session has resolved and is authenticated
   useEffect(() => {
-    if (!session) return;
+    if (status !== "authenticated") {
+      loadedForUser.current = null;
+      return;
+    }
+    const userId = session?.user?.id;
+    if (!userId || loadedForUser.current === userId) return;
+    loadedForUser.current = userId;
     
     async function load() {
       try {
@@ -217,7 +225,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }
     }
     load();
-  }, []);
+  }, [status, session]);
 
   // Persist to localStorage as backup (for offline/access)
   useEffect(() => {

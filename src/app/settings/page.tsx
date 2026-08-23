@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { useStore, useMonthTotals } from "@/lib/store";
 import { formatAmount, monthKey, monthLabel } from "@/lib/types";
 import { useTheme } from "@/lib/theme";
+import { InstallPrompt } from "@/components/InstallPrompt";
 
 export default function SettingsPage() {
   const { state, setMonthlySettings, setGroqKey, setCurrency: setStoreCurrency, addGoal, updateGoal, deleteGoal } = useStore();
@@ -397,6 +398,8 @@ export default function SettingsPage() {
           </div>
         </div>
       </div>
+
+      <InstallPrompt />
     </main>
   );
 }

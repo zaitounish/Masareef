@@ -18,6 +18,7 @@ export function getAuthOptions() {
       ...(isDev
         ? [
             CredentialsProvider({
+              id: "dev-sign-in",
               name: "Dev Sign In",
               credentials: {
                 email: { label: "Email", type: "email", placeholder: "dev@local" },
@@ -31,7 +32,7 @@ export function getAuthOptions() {
                     data: { email, name: email.split("@")[0] },
                   });
                 }
-                return { id: user.id, email: user.email, name: user.name };
+                return { id: user.id, email: user.email, name: user.name, currency: user.currency };
               },
             }),
           ]
