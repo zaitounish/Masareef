@@ -1,4 +1,6 @@
-export const CATEGORIES = [
+export type Category = string;
+
+export const DEFAULT_CATEGORIES = [
   "Food",
   "Transportation",
   "Lifestyle",
@@ -6,8 +8,6 @@ export const CATEGORIES = [
   "Sadqa",
   "Not Settled",
 ] as const;
-
-export type Category = (typeof CATEGORIES)[number];
 
 export const CATEGORY_COLORS: Record<Category, string> = {
   Food: "#ffb783",
@@ -47,6 +47,7 @@ export interface AppState {
   monthlySettings: Record<string, MonthlySettings>;
   groqKey: string;
   currency: string;
+  categories: Category[];
 }
 
 export function monthKey(date: Date | string): string {

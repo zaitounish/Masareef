@@ -1,0 +1,104 @@
+import { NextResponse } from "next/server";
+import { auth } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+
+export const runtime = "nodejs";
+
+async function requireAuth() {
+  const session = await auth();
+  if (!session?.user?.id) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  return session.user.id;
+}
+
+export async function PATCH(
+  req: Request,
+  { params }: { params: { id: string } }
+) {
+  try {
+    const userId = await requireAuth();
+    const body = await req.json();
+    const { name, color, isDefault } = body;
+
+    const category = await prisma.category.findFirst({
+      where: { id: params.id, userId },
+    });
+
+    if (!category) {
+      return NextResponse.json({ error: "Category not found" }, { status: 404 });
+    }
+
+    // Prevent removing the last default category
+    if (isDefault === false && category.isDefault) {
+      const defaultCount = await prisma.category.count({
+        where: { userId, isDefault: true },
+      });
+      if (defaultCount <= 1) {
+        return NextResponse.json(
+          { error: "Cannot remove default status from the only default category" },
+          { status: 400 }
+        );
+      }
+    }
+
+    const updated = await prisma.category.update({
+      where: { id: params.id },
+      data: {
+        name: name !== undefined ? name : category.name,
+        color: color !== undefined ? color : category.color,
+        isDefault: isDefault !== undefined ? isDefault : category.isDefault,
+      },
+    });
+
+    return NextResponse.json(updated);
+  } catch (err) {
+    console.error("Failed to update category:", err);
+    return NextResponse.json(
+      { error: "Failed to update category" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(
+  req: Request,
+  { params }: { params: { id: string } }
+) {
+  try {
+    const userId = await requireAuth();
+
+    const category = await prisma.category.findFirst({
+      where: { id: params.id, userId },
+    });
+
+    if (!category) {
+      return NextResponse.json({ error: "Category not found" }, { status: 404 });
+    }
+
+    // Prevent deleting the last default category
+    if (category.isDefault) {
+      const defaultCount = await prisma.category.count({
+        where: { userId, isDefault: true },
+      });
+      if (defaultCount <= 1) {
+        return NextResponse.json(
+          { error: "Cannot delete the only default category" },
+          { status: 400 }
+        );
+      }
+    }
+
+    await prisma.category.delete({
+      where: { id: params.id },
+    });
+
+    return NextResponse.json({ success: true });
+  } catch (err) {
+    console.error("Failed to delete category:", err);
+    return NextResponse.json(
+      { error: "Failed to delete category" },
+      { status: 500 }
+    );
+  }
+}

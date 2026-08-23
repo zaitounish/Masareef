@@ -166,6 +166,57 @@ export default function SettingsPage() {
           </div>
         </div>
 
+        {/* Categories Section */}
+        <div className="border-t border-outline-variant/30 pt-6">
+          <h3 className="font-title-md text-title-md text-on-surface mb-4">Categories</h3>
+          <div className="flex flex-col gap-4">
+            <div>
+              <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+                CATEGORY NAME
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. Food, Transportation"
+                className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                defaultValue=""
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              {state.categories.map((cat) => (
+                <div key={cat} className="flex items-center gap-2">
+                  <span
+                    className={`px-3 py-1 rounded text-[10px] font-label-caps ${
+                      cat === "Not Settled"
+                        ? "bg-secondary/20 text-secondary"
+                        : "bg-surface-container-high text-on-surface"
+                    }`}
+                  >
+                    {cat}
+                  </span>
+                  <button
+                    onClick={() => {
+                      // TODO: delete category
+                    }}
+                    className="w-3 h-3 rounded-full bg-error/20 text-error flex items-center justify-center transition-colors"
+                    aria-label={`Remove ${cat} category`}
+                  >
+                    <span className="material-symbols-outlined text-[10px]">close</span>
+                  </button>
+                </div>
+              ))}
+              <div>
+                <button
+                  className="w-full py-2 rounded-lg bg-primary text-on-primary font-label-caps text-label-caps hover:brightness-110 transition-all"
+                  disabled={!document.activeElement?.parentElement?.parentElement?.parentElement?.childNodes[0]?.value}
+                >
+                  Add Category
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
         {/* Currency Setting */}
         <div className="border-t border-outline-variant/30 pt-6">
           <h3 className="font-title-md text-title-md text-on-surface mb-4">Regional</h3>

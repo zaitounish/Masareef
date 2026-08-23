@@ -45,6 +45,7 @@ const initialState: AppState = {
   monthlySettings: {},
   groqKey: "",
   currency: "EGP",
+  categories: [] as Category[],
 };
 
 type Action =
@@ -57,7 +58,8 @@ type Action =
   | { type: "UPDATE_GOAL"; id: string; patch: Partial<SavingsGoal> }
   | { type: "DELETE_GOAL"; id: string }
   | { type: "SET_GROQ_KEY"; key: string }
-  | { type: "SET_CURRENCY"; currency: string };
+  | { type: "SET_CURRENCY"; currency: string }
+  | { type: "SET_CATEGORIES"; categories: Category[] };
 
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -103,6 +105,8 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, groqKey: action.key };
     case "SET_CURRENCY":
       return { ...state, currency: action.currency };
+    case "SET_CATEGORIES":
+      return { ...state, categories: action.categories };
     default:
       return state;
   }
@@ -147,11 +151,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     
     async function load() {
       try {
-        const [txsResult, goalsResult, groqKeyResult, currencyResult] = await Promise.allSettled([
+        const [txsResult, goalsResult, groqKeyResult, currencyResult, categoriesResult] = await Promise.allSettled([
           getTransactions(),
           getGoals(),
           getGroqKey(),
           getCurrency(),
+          getCategories(),
         ]);
 
         const transactions =
@@ -208,6 +213,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             monthlySettings: settingsMap,
             groqKey: groqKeyValue,
             currency: currencyValue,
+            categories: categoriesResult.status === "fulfilled" ? categoriesResult.value : [],
           },
         });
       } catch (err) {
@@ -340,6 +346,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const setCategories = useCallback(async (categories: Category[]) => {
+    dispatch({ type: "SET_CATEGORIES", categories });
+  }, []);
+
   const api = useMemo<StoreApi>(
     () => ({
       state,
@@ -353,6 +363,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       deleteGoal: deleteGoalById,
       setGroqKey: setGroqKeyVal,
       setCurrency: setCurrencyVal,
+      setCategories,
     }),
     [state, loaded, addTransaction, updateTransactionById, deleteTransactionById, setMonthlySettingsForMonth, addGoalGoal, updateGoalById, deleteGoalById, setGroqKeyVal, setCurrencyVal]
   );

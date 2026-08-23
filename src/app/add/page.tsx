@@ -2,7 +2,7 @@
 
 import React, { useState, useRef } from "react";
 import { useStore } from "@/lib/store";
-import { CATEGORIES, Category } from "@/lib/types";
+import { Category } from "@/lib/types";
 
 type ExpenseData = {
   Amount: number;
@@ -95,7 +95,7 @@ export default function AddExpensePage() {
       setExpenseData({
         Amount: Number(extractData.Amount) || 0,
         Description: extractData.Description || text,
-        Category: (CATEGORIES.includes(extractData.Category)
+        Category: (state.categories.includes(extractData.Category)
           ? extractData.Category
           : "Not Settled") as Category,
         Date: new Date().toISOString().slice(0, 10),
@@ -335,7 +335,7 @@ export default function AddExpensePage() {
               <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
                 CATEGORY
               </label>
-              <select
+<select
                 value={expenseData.Category}
                 onChange={(e) =>
                   setExpenseData({
@@ -345,11 +345,19 @@ export default function AddExpensePage() {
                 }
                 className="w-full bg-surface border border-outline-variant rounded-lg px-4 py-3 font-body-sm text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all appearance-none"
               >
-                {CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
+                {state.categories.length > 0 ? (
+                  state.categories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))
+                ) : (
+                  DEFAULT_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat} defaultSelected>
+                      {cat}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
 
@@ -399,7 +407,7 @@ function ManualForm({
 }) {
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
-  const [category, setCategory] = useState<Category>("Food");
+  const [category, setCategory] = useState<Category>(state.categories[0] || "Food");
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
 
   const submit = () => {
@@ -455,11 +463,18 @@ function ManualForm({
           onChange={(e) => setCategory(e.target.value as Category)}
           className="w-full bg-surface border border-outline-variant rounded-lg px-4 py-3 font-body-sm text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all appearance-none"
         >
-          {CATEGORIES.map((c) => (
-            <option key={c} value={c}>
-              {c}
+          {state.categories.map((cat) => (
+            <option key={cat} value={cat}>
+              {cat}
             </option>
           ))}
+          {state.categories.length === 0 && (
+            DEFAULT_CATEGORIES.map((cat) => (
+              <option key={cat} value={cat} defaultSelected>
+                {cat}
+              </option>
+            ))}
+          )}
         </select>
       </div>
 

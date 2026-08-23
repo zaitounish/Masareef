@@ -33,8 +33,11 @@ export async function POST(req: Request) {
 
     const body = new FormData();
     body.append("file", file, "audio.webm");
+    const lang = formData.get("language") as string;
     body.append("model", "whisper-large-v3");
-    body.append("language", "ar");
+    if (lang && lang !== "auto") {
+      body.append("language", lang);
+    }
 
     const res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
       method: "POST",

@@ -317,3 +317,79 @@ export async function updateCurrency(currency: string) {
   });
   return { success: true };
 }
+
+// ============================
+// Categories
+// ============================
+
+export async function getCategories() {
+  const userId = await getUserId();
+  const categories = await prisma.category.findMany({
+    where: { userId },
+    orderBy: { order: "asc" },
+  });
+  return categories;
+}
+
+export async function createCategory(data: { name: string; color?: string }) {
+  const userId = await getUserId();
+  const category = await prisma.category.create({
+    data: {
+      userId,
+      name: data.name,
+      color: data.color || "#908fa0",
+      isDefault: false,
+      order: 0,
+    },
+  });
+  return category;
+}
+
+export async function updateCategory(
+  id: string,
+  data: { name?: string; color?: string; isDefault?: boolean }
+) {
+  const userId = await getUserId();
+
+  // Prevent removing the last default category
+  const category = await prisma.category.findFirst({ where: { id, userId } });
+  if (!category) throw new Error("Category not found");
+
+  if (data.isDefault === false && category.isDefault) {
+    const defaultCount = await prisma.category.count({
+      where: { userId, isDefault: true },
+    });
+    if (defaultCount <= 1) {
+      throw new Error("Cannot remove default status from the only default category");
+    }
+  }
+
+  return await prisma.category.update({
+    where: { id },
+    data: {
+      name: data.name ?? category.name,
+      color: data.color ?? category.color,
+      isDefault: data.isDefault ?? category.isDefault,
+    },
+  });
+}
+
+export async function deleteCategory(id: string) {
+  const userId = await getUserId();
+
+  const category = await prisma.category.findFirst({ where: { id, userId } });
+  if (!category) throw new Error("Category not found");
+
+  // Prevent deleting the last default category
+  if (category.isDefault) {
+    const defaultCount = await prisma.category.count({
+      where: { userId, isDefault: true },
+    });
+    if (defaultCount <= 1) {
+      throw new Error("Cannot delete the only default category");
+    }
+  }
+
+  await prisma.category.delete({ where: { id } });
+  return { success: true };
+}

@@ -3,9 +3,9 @@
 import React, { useMemo, useState } from "react";
 import { useStore, useTransactionsForMonth } from "@/lib/store";
 import {
-  CATEGORIES,
   CATEGORY_COLORS,
   Category,
+  DEFAULT_CATEGORIES,
   formatAmount,
   monthKey,
   monthLabel,
@@ -32,6 +32,10 @@ export default function HistoryPage() {
   const [filter, setFilter] = useState<"All" | Category>("All");
   const [search, setSearch] = useState("");
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+
+  // Determine which categories to show in filter chips
+  const filterCategories =
+    state.categories.length > 0 ? state.categories : DEFAULT_CATEGORIES;
 
   const transactions = useTransactionsForMonth(selectedMonth);
 
@@ -90,8 +94,8 @@ export default function HistoryPage() {
             className="w-fit bg-surface-container border border-outline-variant rounded-lg px-3 py-1 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
           />
           <div className="flex gap-sm overflow-x-auto scrollbar-hide py-1 -mx-container-padding px-container-padding">
-            {(["All", ...CATEGORIES] as const).map((cat) => {
-              const active = filter === cat;
+            {filterCategories.map((cat) => {
+              const active = filter === cat || cat === "All";
               return (
                 <button
                   key={cat}
