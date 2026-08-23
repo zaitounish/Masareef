@@ -2,20 +2,22 @@
 
 import React, { useEffect, useState } from "react";
 import { useStore, useMonthTotals } from "@/lib/store";
-import { formatEGP, monthKey, monthLabel } from "@/lib/types";
+import { formatAmount, monthKey, monthLabel } from "@/lib/types";
 import { useTheme } from "@/lib/theme";
 
 export default function SettingsPage() {
-  const { state, setMonthlySettings, setGroqKey, addGoal, updateGoal, deleteGoal } = useStore();
+  const { state, setMonthlySettings, setGroqKey, setCurrency: setStoreCurrency, addGoal, updateGoal, deleteGoal } = useStore();
   const { theme, toggleTheme } = useTheme();
   const [selectedMonth, setSelectedMonth] = useState(() => monthKey(new Date()));
   const [income, setIncome] = useState("");
   const [budget, setBudget] = useState("");
   const [sadqaGoal, setSadqaGoal] = useState("");
   const [groqKey, setGroqKeyInput] = useState(state.groqKey);
+  const [currencyInput, setCurrencyInput] = useState(state.currency);
 
-  // Keep input in sync when store loads groqKey from DB
+  // Keep input in sync when store loads from DB
   useEffect(() => { setGroqKeyInput(state.groqKey); }, [state.groqKey]);
+  useEffect(() => { setCurrencyInput(state.currency); }, [state.currency]);
   const [savedFlash, setSavedFlash] = useState(false);
   const [goalTitle, setGoalTitle] = useState("");
   const [goalTarget, setGoalTarget] = useState("");
@@ -43,6 +45,9 @@ export default function SettingsPage() {
     });
     if (groqKey !== state.groqKey) {
       await setGroqKey(groqKey.trim());
+    }
+    if (currencyInput !== state.currency) {
+      await setStoreCurrency(currencyInput.trim().toUpperCase() || "EGP");
     }
     setSavedFlash(true);
     setTimeout(() => setSavedFlash(false), 1800);
@@ -99,7 +104,7 @@ export default function SettingsPage() {
           <div className="flex flex-col gap-4">
             <div>
               <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                INCOME FOR THIS MONTH (EGP)
+                INCOME FOR THIS MONTH ({state.currency})
               </label>
               <input
                 type="number"
@@ -113,7 +118,7 @@ export default function SettingsPage() {
 
             <div>
               <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                BUDGET THIS MONTH (EGP)
+                BUDGET THIS MONTH ({state.currency})
               </label>
               <input
                 type="number"
@@ -127,7 +132,7 @@ export default function SettingsPage() {
 
             <div>
               <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                SADQA GOAL (EGP)
+                SADQA GOAL ({state.currency})
               </label>
               <input
                 type="number"
@@ -156,6 +161,26 @@ export default function SettingsPage() {
             />
             <p className="font-body-sm text-body-sm text-on-surface-variant mt-2">
               Used for voice-to-text AI transcription. Saved securely to your account.
+            </p>
+          </div>
+        </div>
+
+        {/* Currency Setting */}
+        <div className="border-t border-outline-variant/30 pt-6">
+          <h3 className="font-title-md text-title-md text-on-surface mb-4">Regional</h3>
+          <div>
+            <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+              CURRENCY
+            </label>
+            <input
+              type="text"
+              placeholder="EGP"
+              value={currencyInput}
+              onChange={(e) => setCurrencyInput(e.target.value.toUpperCase())}
+              className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface font-mono-data text-mono-data focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+            />
+            <p className="font-body-sm text-body-sm text-on-surface-variant mt-2">
+              The currency symbol to display throughout the app.
             </p>
           </div>
         </div>
@@ -229,7 +254,7 @@ export default function SettingsPage() {
                         {goal.title}
                       </span>
                       <span className="font-mono-data text-mono-data text-on-surface-variant text-[12px]">
-                        {formatEGP(goal.currentAmount)} / {formatEGP(goal.targetAmount)} EGP
+                        {formatAmount(goal.currentAmount)} / {formatAmount(goal.targetAmount)} {state.currency}
                       </span>
                     </div>
                     <div className="flex items-center gap-2 flex-shrink-0">
@@ -269,7 +294,7 @@ export default function SettingsPage() {
                     <input
                       type="number"
                       min={0}
-                      placeholder="Add EGP"
+                      placeholder={`Add ${state.currency}`}
                       className="flex-1 min-w-0 bg-surface border border-outline-variant rounded-lg px-3 py-2 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
                       onKeyDown={async (e) => {
                         if (e.key === "Enter") {
@@ -311,7 +336,7 @@ export default function SettingsPage() {
             <p className="font-body-sm text-body-sm text-on-surface-variant">
               Unspent:{" "}
               <span className="font-mono-data text-mono-data text-secondary">
-                {formatEGP(Math.max(0, totals.remaining))} EGP
+                {formatAmount(Math.max(0, totals.remaining))} {state.currency}
               </span>{" "}
               — move it into a goal in one tap.
             </p>
@@ -358,7 +383,7 @@ export default function SettingsPage() {
                 min={0}
                 value={goalTarget}
                 onChange={(e) => setGoalTarget(e.target.value)}
-                placeholder="Target EGP"
+                placeholder={`Target ${state.currency}`}
                 className="flex-1 min-w-0 bg-surface-container-high border border-outline-variant rounded-lg px-3 py-2 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
               />
               <button

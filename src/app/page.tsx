@@ -22,7 +22,7 @@ import {
 } from "@/lib/store";
 import {
   CATEGORY_COLORS,
-  formatEGP,
+  formatAmount,
   monthKey,
   monthLabel,
 } from "@/lib/types";
@@ -60,11 +60,11 @@ export default function Dashboard() {
           <div className="flex-1 min-w-0">
             <p className="font-label-caps text-label-caps text-error leading-snug">
               You&apos;ve overspent by{" "}
-              <span className="font-mono-data">{formatEGP(Math.abs(totals.remaining))} EGP</span>
+              <span className="font-mono-data">{formatAmount(Math.abs(totals.remaining))} {state.currency}</span>
             </p>
             <p className="font-body-sm text-body-sm text-error/70 mt-0.5">
               {totals.budget > 0
-                ? `Budget was ${formatEGP(totals.budget)} EGP · review in History`
+                ? `Budget was ${formatAmount(totals.budget)} ${state.currency} · review in History`
                 : "Review your recent expenses."}
             </p>
           </div>
@@ -113,10 +113,10 @@ export default function Dashboard() {
           </div>
           <div className="mt-auto">
             <p className="text-[14px] leading-[20px] font-medium text-on-surface-variant">
-              EGP
+              {state.currency}
             </p>
             <p className="text-[24px] leading-[32px] font-bold text-on-surface">
-              {formatEGP(totals.income)}
+              {formatAmount(totals.income)}
             </p>
           </div>
         </div>
@@ -131,9 +131,9 @@ export default function Dashboard() {
             </h3>
           </div>
           <div className="mt-auto">
-            <p className="text-[14px] leading-[20px] font-medium text-error/80">EGP</p>
+            <p className="text-[14px] leading-[20px] font-medium text-error/80">{state.currency}</p>
             <p className="text-[20px] leading-[28px] font-semibold text-error">
-              {formatEGP(totals.spent)}
+              {formatAmount(totals.spent)}
             </p>
           </div>
         </div>
@@ -149,14 +149,14 @@ export default function Dashboard() {
           </div>
           <div className="mt-auto">
             <p className="text-[14px] leading-[20px] font-medium text-secondary/80">
-              EGP
+              {state.currency}
             </p>
             <p
               className={`text-[20px] leading-[28px] font-semibold ${
                 totals.remaining < 0 ? "text-error" : "text-secondary"
               }`}
             >
-              {formatEGP(totals.remaining)}
+              {formatAmount(totals.remaining)}
             </p>
           </div>
         </div>
@@ -205,7 +205,7 @@ export default function Dashboard() {
                     Total
                   </span>
                   <span className="text-[14px] leading-[20px] font-medium text-on-surface">
-                    {formatEGP(donutTotal)}
+                    {formatAmount(donutTotal)}
                   </span>
                 </div>
               </div>
@@ -371,7 +371,7 @@ export default function Dashboard() {
                     }}
                     itemStyle={{ color: "var(--color-on-surface)" }}
                     formatter={(value, name) => [
-                      `${formatEGP(Number(value))} EGP`,
+                      `${formatAmount(Number(value))} ${state.currency}`,
                       name === "ideal" ? "Ideal" : "Remaining",
                     ]}
                   />
@@ -439,7 +439,7 @@ export default function Dashboard() {
                     }}
                     itemStyle={{ color: "var(--color-on-surface)" }}
                     formatter={(value, name) => [
-                      `${formatEGP(Number(value))} EGP`,
+                      `${formatAmount(Number(value))} ${state.currency}`,
                       name === "spent" ? "Spent" : name,
                     ]}
                   />

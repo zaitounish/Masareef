@@ -61,8 +61,16 @@ export function getAuthOptions() {
       error: "/auth/error",
     },
     callbacks: {
-      async session({ session, user }: { session: any; user: any }) {
-        if (session.user) session.user.id = user.id;
+      async jwt({ token, user }: { token: any; user?: any }) {
+        if (user) {
+          token.id = user.id;
+        }
+        return token;
+      },
+      async session({ session, token }: { session: any; token: any }) {
+        if (session.user && token) {
+          session.user.id = token.id;
+        }
         return session;
       },
     },

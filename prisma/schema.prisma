@@ -27,6 +27,7 @@ model User {
   monthlySettings MonthlySettings[]
   goals         Goal[]
   groqKey       String?
+  currency      String    @default("EGP")
 }
 
 model Account {

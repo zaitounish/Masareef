@@ -46,6 +46,7 @@ export interface AppState {
   goals: SavingsGoal[];
   monthlySettings: Record<string, MonthlySettings>;
   groqKey: string;
+  currency: string;
 }
 
 export function monthKey(date: Date | string): string {
@@ -78,7 +79,7 @@ export function monthLabel(key: string): string {
   return `${names[m - 1]} ${y}`;
 }
 
-export function formatEGP(value: number): string {
+export function formatAmount(value: number): string {
   return new Intl.NumberFormat("en-US", {
     maximumFractionDigits: 0,
   }).format(Math.round(value));

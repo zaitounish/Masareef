@@ -6,7 +6,7 @@ import {
   CATEGORIES,
   CATEGORY_COLORS,
   Category,
-  formatEGP,
+  formatAmount,
   monthKey,
   monthLabel,
 } from "@/lib/types";
@@ -27,7 +27,7 @@ function formatDateTime(iso: string): string {
 }
 
 export default function HistoryPage() {
-  const { deleteTransaction } = useStore();
+  const { state, deleteTransaction } = useStore();
   const [selectedMonth, setSelectedMonth] = useState(() => monthKey(new Date()));
   const [filter, setFilter] = useState<"All" | Category>("All");
   const [search, setSearch] = useState("");
@@ -62,7 +62,7 @@ export default function HistoryPage() {
           </h2>
           <p className="font-body-sm text-body-sm text-on-surface-variant">
             {monthLabel(selectedMonth)} · {filtered.length} transaction{filtered.length === 1 ? "" : "s"} ·{" "}
-            <span className="text-on-surface font-medium">{formatEGP(total)} EGP</span>
+            <span className="text-on-surface font-medium">{formatAmount(total)} {state.currency}</span>
           </p>
           {/* Search */}
           <div className="relative mt-3">
@@ -154,7 +154,7 @@ export default function HistoryPage() {
                 </div>
                 <div className="flex items-center gap-1 flex-shrink-0 pl-4">
                   <span className="font-mono-data text-mono-data text-on-surface">
-                    -{formatEGP(tx.amount)} EGP
+                    -{formatAmount(tx.amount)} {state.currency}
                   </span>
                   <button
                     onClick={() => setEditingTx(tx)}

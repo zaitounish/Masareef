@@ -24,9 +24,9 @@ const CATEGORIES = [
   "Not Settled",
 ];
 
-const SYSTEM_PROMPT = `You extract expense details from short Egyptian Arabic voice notes.
+const SYSTEM_PROMPT = (currency: string) => `You extract expense details from short Egyptian Arabic voice notes.
 Return ONLY a JSON object with exactly these keys:
-{"Amount": <number, in EGP, 0 if not mentioned>, "Description": <short English summary>, "Category": <one of the allowed categories>}
+{"Amount": <number, in ${currency}, 0 if not mentioned>, "Description": <short English summary>, "Category": <one of the allowed categories>}
 
 Allowed categories (choose exactly one, strictly):
 - Food
@@ -46,6 +46,7 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
     const text = typeof body.text === "string" ? body.text.trim() : "";
+    const currency = typeof body.currency === "string" ? body.currency : "EGP";
 
     if (!text) {
       return NextResponse.json({ error: "Missing text" }, { status: 400 });
@@ -70,7 +71,7 @@ export async function POST(req: Request) {
         temperature: 0,
         response_format: { type: "json_object" },
         messages: [
-          { role: "system", content: SYSTEM_PROMPT },
+          { role: "system", content: SYSTEM_PROMPT(currency) },
           { role: "user", content: text },
         ],
       }),

@@ -29,8 +29,11 @@ import {
   createGoal,
   updateGoal,
   deleteGoal,
+  deleteGoal,
   getGroqKey,
   updateGroqKey,
+  getCurrency,
+  updateCurrency,
 } from "./actions";
 
 const STORAGE_KEY = "masareef-store-v1";
@@ -40,6 +43,7 @@ const initialState: AppState = {
   goals: [],
   monthlySettings: {},
   groqKey: "",
+  currency: "EGP",
 };
 
 type Action =
@@ -51,7 +55,8 @@ type Action =
   | { type: "ADD_GOAL"; goal: SavingsGoal }
   | { type: "UPDATE_GOAL"; id: string; patch: Partial<SavingsGoal> }
   | { type: "DELETE_GOAL"; id: string }
-  | { type: "SET_GROQ_KEY"; key: string };
+  | { type: "SET_GROQ_KEY"; key: string }
+  | { type: "SET_CURRENCY"; currency: string };
 
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -95,6 +100,8 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, goals: state.goals.filter((g) => g.id !== action.id) };
     case "SET_GROQ_KEY":
       return { ...state, groqKey: action.key };
+    case "SET_CURRENCY":
+      return { ...state, currency: action.currency };
     default:
       return state;
   }
@@ -116,6 +123,7 @@ export interface StoreApi {
   updateGoal: (id: string, patch: Partial<SavingsGoal>) => Promise<void>;
   deleteGoal: (id: string) => Promise<void>;
   setGroqKey: (key: string) => Promise<void>;
+  setCurrency: (currency: string) => Promise<void>;
 }
 
 const StoreContext = createContext<StoreApi | null>(null);
@@ -128,10 +136,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     async function load() {
       try {
-        const [txsResult, goalsResult, groqKeyResult] = await Promise.allSettled([
+        const [txsResult, goalsResult, groqKeyResult, currencyResult] = await Promise.allSettled([
           getTransactions(),
           getGoals(),
           getGroqKey(),
+          getCurrency(),
         ]);
 
         const transactions =
@@ -140,6 +149,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           goalsResult.status === "fulfilled" ? goalsResult.value : [];
         const groqKeyValue =
           groqKeyResult.status === "fulfilled" ? groqKeyResult.value : "";
+        const currencyValue =
+          currencyResult.status === "fulfilled" ? currencyResult.value : "EGP";
 
         // Fetch monthly settings for all months we have transactions in
         const monthSet = new Set<string>();
@@ -185,6 +196,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             goals: goalsList,
             monthlySettings: settingsMap,
             groqKey: groqKeyValue,
+            currency: currencyValue,
           },
         });
       } catch (err) {
@@ -307,6 +319,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const setCurrencyVal = useCallback(async (currency: string) => {
+    dispatch({ type: "SET_CURRENCY", currency });
+    try {
+      await updateCurrency(currency);
+    } catch (err) {
+      console.error("Failed to update currency:", err);
+      document.dispatchEvent(new CustomEvent("toast", { detail: { message: "Failed to save currency", type: "error" } }));
+    }
+  }, []);
+
   const api = useMemo<StoreApi>(
     () => ({
       state,
@@ -319,8 +341,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       updateGoal: updateGoalById,
       deleteGoal: deleteGoalById,
       setGroqKey: setGroqKeyVal,
+      setCurrency: setCurrencyVal,
     }),
-    [state, loaded, addTransaction, updateTransactionById, deleteTransactionById, setMonthlySettingsForMonth, addGoalGoal, updateGoalById, deleteGoalById, setGroqKeyVal]
+    [state, loaded, addTransaction, updateTransactionById, deleteTransactionById, setMonthlySettingsForMonth, addGoalGoal, updateGoalById, deleteGoalById, setGroqKeyVal, setCurrencyVal]
   );
 
   return <StoreContext.Provider value={api}>{children}</StoreContext.Provider>;

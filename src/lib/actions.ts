@@ -295,3 +295,25 @@ export async function updateGroqKey(key: string) {
   });
   return { success: true };
 }
+
+// ============================
+// Currency
+// ============================
+
+export async function getCurrency(): Promise<string> {
+  const userId = await getUserId();
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { currency: true },
+  });
+  return user?.currency ?? "EGP";
+}
+
+export async function updateCurrency(currency: string) {
+  const userId = await getUserId();
+  await prisma.user.update({
+    where: { id: userId },
+    data: { currency },
+  });
+  return { success: true };
+}

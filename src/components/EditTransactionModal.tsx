@@ -19,7 +19,7 @@ interface EditTransactionModalProps {
 }
 
 export function EditTransactionModal({ transaction, onClose }: EditTransactionModalProps) {
-  const { updateTransaction, deleteTransaction } = useStore();
+  const { state, updateTransaction, deleteTransaction } = useStore();
   const [amount, setAmount] = useState(String(transaction.amount));
   const [description, setDescription] = useState(transaction.description);
   const [category, setCategory] = useState<Category>(transaction.category);
@@ -91,7 +91,7 @@ export function EditTransactionModal({ transaction, onClose }: EditTransactionMo
           <div className="flex flex-col gap-4">
             <div>
               <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                AMOUNT (EGP)
+                AMOUNT ({state.currency})
               </label>
               <input
                 type="number"

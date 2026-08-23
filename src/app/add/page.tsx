@@ -14,7 +14,7 @@ type ExpenseData = {
 type ProcessingStep = null | "transcribing" | "extracting";
 
 export default function AddExpensePage() {
-  const { addTransaction } = useStore();
+  const { state, addTransaction } = useStore();
   const [isRecording, setIsRecording] = useState(false);
   const [processingStep, setProcessingStep] = useState<ProcessingStep>(null);
   const [expenseData, setExpenseData] = useState<ExpenseData | null>(null);
@@ -85,7 +85,7 @@ export default function AddExpensePage() {
       const extractRes = await fetch("/api/extract", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, currency: state.currency }),
       });
       const extractData = await extractRes.json();
       if (!extractRes.ok) {
@@ -229,6 +229,7 @@ export default function AddExpensePage() {
           {mode === "manual" && (
             <div className="w-full max-w-[320px] bg-surface-container-high/90 backdrop-blur-xl border border-outline-variant/30 rounded-xl p-lg flex flex-col gap-lg shadow-[0px_10px_25px_-5px_rgba(0,0,0,0.5)] animate-in fade-in duration-300">
               <ManualForm
+                currency={state.currency}
                 onCancel={() => setMode("voice")}
                 onSave={(data) => setExpenseData(data)}
               />
@@ -303,7 +304,7 @@ export default function AddExpensePage() {
           <div className="flex flex-col gap-4">
             <div>
               <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                AMOUNT (EGP)
+                AMOUNT ({state.currency})
               </label>
               <input
                 type="number"
@@ -388,9 +389,11 @@ export default function AddExpensePage() {
 }
 
 function ManualForm({
+  currency,
   onCancel,
   onSave,
 }: {
+  currency: string;
   onCancel: () => void;
   onSave: (data: ExpenseData) => void;
 }) {
@@ -418,7 +421,7 @@ function ManualForm({
 
       <div>
         <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-          AMOUNT (EGP)
+          AMOUNT ({currency})
         </label>
         <input
           type="number"
