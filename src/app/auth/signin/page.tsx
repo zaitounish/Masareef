@@ -12,15 +12,12 @@ export default function SignInPage() {
   const [providersLoaded, setProvidersLoaded] = useState(false);
   // Hoisted to component scope so handleSubmit can call setSuccess
   const [success, setSuccess] = useState(false);
-  const [signInUrl, setSignInUrl] = useState("");
-  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     getProviders().then((providers) => {
       setIsDev(!!providers?.["dev-sign-in"]);
       setProvidersLoaded(true);
     });
-    setSignInUrl(`${window.location.origin}/auth/signin`);
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -50,26 +47,6 @@ export default function SignInPage() {
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleCopyLink = async () => {
-    const link = signInUrl || `${window.location.origin}/auth/signin`;
-    try {
-      await navigator.clipboard.writeText(link);
-      setCopied(true);
-    } catch {
-      // Fallback for older iOS
-      const textArea = document.createElement("textarea");
-      textArea.value = link;
-      textArea.style.position = "fixed";
-      textArea.style.opacity = "0";
-      document.body.appendChild(textArea);
-      textArea.select();
-      document.execCommand("copy");
-      document.body.removeChild(textArea);
-      setCopied(true);
-    }
-    setTimeout(() => setCopied(false), 2000);
   };
 
   // Don't flicker the wrong UI while providers are loading
@@ -135,37 +112,6 @@ export default function SignInPage() {
             >
               {loading ? "Sending..." : "Send Magic Link"}
             </button>
-
-            {/* Visible link + copy icon for users who can't tap the button */}
-            <div className="mt-2 pt-4 border-t border-outline-variant/30">
-              <p className="font-label-caps text-label-caps text-on-surface-variant mb-2">
-                CAN'T TAP THE BUTTON? COPY THIS LINK
-              </p>
-              <div className="flex items-center gap-2 bg-surface-container-high border border-outline-variant rounded-lg pl-3 pr-1.5 py-1.5">
-                <span className="flex-1 min-w-0 font-mono-data text-[11px] text-on-surface break-all select-all">
-                  {signInUrl || "https://masareef-zaitounish.vercel.app/auth/signin"}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleCopyLink}
-                  className={`w-10 h-10 flex-shrink-0 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
-                    copied
-                      ? "bg-secondary/20 text-secondary"
-                      : "bg-primary/10 text-primary active:bg-primary/25"
-                  }`}
-                  aria-label="Copy sign-in link to clipboard"
-                >
-                  <span className="material-symbols-outlined text-[20px]">
-                    {copied ? "check" : "content_copy"}
-                  </span>
-                </button>
-              </div>
-              {copied && (
-                <p className="text-xs text-secondary mt-1.5">
-                  Copied! Paste it into your browser's address bar.
-                </p>
-              )}
-            </div>
           </form>
         </div>
       </main>

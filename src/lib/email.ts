@@ -72,6 +72,7 @@ function html(params: { url: string; host: string; theme?: unknown }) {
     buttonBackground: brandColor,
     buttonBorder: brandColor,
     buttonText: "#1000a9",
+    brandColor,
   };
 
   return `
@@ -104,6 +105,13 @@ function html(params: { url: string; host: string; theme?: unknown }) {
             </td>
           </tr>
         </table>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" style="padding: 24px 12px 0; border-top: 1px solid rgba(218, 226, 253, 0.15);">
+        <p style="color: ${color.text}; opacity: 0.7; font-size: 13px; margin: 16px 0 8px;">Can't tap the button? Copy this link:</p>
+        <a href="${url}"
+          style="display: block; padding: 10px 12px; background: rgba(218, 226, 253, 0.08); border-radius: 6px; color: ${color.brandColor}; font-family: 'SF Mono', 'Fira Code', Consolas, Menlo, monospace; font-size: 12px; line-height: 1.5; word-break: break-all; -webkit-user-select: all; user-select: all; text-decoration: underline;">${url}</a>
       </td>
     </tr>
     <tr>

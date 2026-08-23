@@ -10,6 +10,9 @@ const PUBLIC_PATHS = [
   "/favicon.ico",
   "/manifest.webmanifest",
   "/apple-touch-icon.png",
+  "/icon-",       // PWA icons (192x192, 512x512, maskable)
+  "/sw.js",       // service worker
+  "/robots.txt",
 ];
 
 function isPublicPath(pathname: string): boolean {
@@ -46,9 +49,9 @@ export const config = {
      * Match all request paths except:
      * - _next/static (static files)
      * - _next/image (image optimization)
-     * - favicon, manifest, apple-touch-icon (static assets)
-     * - public folder files
+     * - favicon, manifest, apple-touch-icon, PWA icons,
+     *   service worker, robots.txt (static assets)
      */
-    "/((?!_next/static|_next/image|favicon\\.ico|manifest\\.webmanifest|apple-touch-icon\\.png|public).*)",
+    "/((?!_next/static|_next/image|favicon\\.ico|manifest\\.webmanifest|apple-touch-icon\\.png|icon-.*\\.png|sw\\.js|robots\\.txt).*)",
   ],
 };
