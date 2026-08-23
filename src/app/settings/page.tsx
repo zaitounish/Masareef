@@ -207,13 +207,22 @@ export default function SettingsPage() {
               className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface font-mono-data text-mono-data focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
             />
             <p className="font-body-sm text-body-sm text-on-surface-variant mt-2">
-              Used for voice-to-text AI transcription. Saved securely to your account.
+              Required for voice input and AI expense extraction. Get a free key at{" "}
+              <a
+                href="https://console.groq.com/keys"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-primary underline"
+              >
+                console.groq.com/keys
+              </a>
+              . Saved to your account.
             </p>
           </div>
         </div>
 
         <div className="border-t border-outline-variant/30 pt-6">
-          <h3 className="font-title-md text-title-md text-on-surface mb-4">AI Backup Key</h3>
+          <h3 className="font-title-md text-title-md text-on-surface mb-4">Backup AI Key (optional)</h3>
           <div>
             <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
               GEMINI API KEY (Free Tier)
@@ -226,7 +235,16 @@ export default function SettingsPage() {
               className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface font-mono-data text-mono-data focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
             />
             <p className="font-body-sm text-body-sm text-on-surface-variant mt-2">
-              Used as fallback when Groq API key is not available. Get free key from Google AI Studio.
+              Used automatically when no Groq key is set (or Groq fails). Get a free key at{" "}
+              <a
+                href="https://aistudio.google.com/apikey"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-primary underline"
+              >
+                Google AI Studio
+              </a>
+              .
             </p>
           </div>
         </div>

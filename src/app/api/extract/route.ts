@@ -1,21 +1,10 @@
 import { NextResponse } from "next/server";
-import { auth } from "@/lib/session";
+import { resolveUserKeys } from "@/lib/api-keys";
 
 export const runtime = "nodejs";
 
-// ── Auth + key resolution ─────────────────────────────────────────────────────
-async function resolveKey() {
-  const serverKey = process.env.GROQ_API_KEY;
-  if (serverKey) return serverKey;
-  const session = await auth();
-  const userId = session?.user?.id;
-  if (!userId) return "";
-  const { prisma } = await import("@/lib/prisma");
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { groqKey: true, geminiKey: true } });
-  // Try Groq key first, then Gemini key
-  if (user?.groqKey) return user.groqKey;
-  return user?.geminiKey ?? "";
-}
+const GROQ_MODEL = "openai/gpt-oss-120b";
+const GEMINI_MODEL = "gemini-2.5-flash";
 
 const SUPPORTED_LANGUAGES = ["en", "ar", "sq"];
 
@@ -86,6 +75,69 @@ const getSystemPrompt = (language: string, currency: string) => {
   }
 };
 
+async function extractWithGroq(
+  key: string,
+  systemPrompt: string,
+  text: string
+): Promise<{ ok: boolean; raw?: string; error?: string }> {
+  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${key}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: GROQ_MODEL,
+      temperature: 0,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: text },
+      ],
+    }),
+  });
+  if (!res.ok) {
+    return { ok: false, error: `Groq extraction failed (${res.status}): ${await res.text()}` };
+  }
+  const data = await res.json();
+  return { ok: true, raw: data.choices?.[0]?.message?.content ?? "" };
+}
+
+async function extractWithGemini(
+  key: string,
+  systemPrompt: string,
+  text: string
+): Promise<{ ok: boolean; raw?: string; error?: string }> {
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: "user",
+            parts: [{ text: `${systemPrompt}\n\nVoice note:\n${text}` }],
+          },
+        ],
+        generationConfig: {
+          temperature: 0,
+          responseMimeType: "application/json",
+        },
+      }),
+    }
+  );
+  if (!res.ok) {
+    return { ok: false, error: `Gemini extraction failed (${res.status}): ${await res.text()}` };
+  }
+  const data = await res.json();
+  const raw = (data.candidates?.[0]?.content?.parts ?? [])
+    .map((p: { text?: string }) => p.text ?? "")
+    .join("")
+    .trim();
+  return { ok: true, raw };
+}
+
 export async function POST(req: Request) {
   try {
     const body = await req.json();
@@ -104,43 +156,44 @@ export async function POST(req: Request) {
       );
     }
 
-    const key = await resolveKey();
-    if (!key) {
+    const { groqKey, geminiKey } = await resolveUserKeys();
+    if (!groqKey && !geminiKey) {
       return NextResponse.json(
-        { error: "No Groq API key. Add one in Settings." },
+        { error: "No API key configured. Add your Groq or Gemini key in Settings." },
         { status: 400 }
       );
     }
 
     const systemPrompt = getSystemPrompt(language, currency);
 
-    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "llama-3.3-70b-specdec",
-        temperature: 0,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: text },
-        ],
-      }),
-    });
+    let raw = "";
+    let lastError = "";
 
-    if (!res.ok) {
-      const errText = await res.text();
+    if (groqKey) {
+      const result = await extractWithGroq(groqKey, systemPrompt, text);
+      if (result.ok && result.raw) {
+        raw = result.raw;
+      } else {
+        lastError = result.error ?? "";
+      }
+    }
+
+    if (!raw && geminiKey) {
+      const result = await extractWithGemini(geminiKey, systemPrompt, text);
+      if (result.ok && result.raw) {
+        raw = result.raw;
+      } else if (result.error) {
+        lastError = lastError ? `${lastError} | ${result.error}` : result.error;
+      }
+    }
+
+    if (!raw) {
       return NextResponse.json(
-        { error: `Groq extraction failed (${res.status}): ${errText}` },
+        { error: lastError || "Extraction failed" },
         { status: 502 }
       );
     }
 
-    const data = await res.json();
-    const raw = data.choices?.[0]?.message?.content ?? "";
     let parsed: Record<string, unknown> = {};
     try {
       parsed = JSON.parse(raw);

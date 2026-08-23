@@ -20,9 +20,12 @@ npm run dev      # http://localhost:3000
 
 ## Configuration
 
-1. Get a free API key from <https://console.groq.com/keys>.
-2. Either set `GROQ_API_KEY` in `.env.local`, or paste the key into
-   **Settings → Integrations** (stored locally on your device).
+Each user brings their own API keys — there is no shared server key.
+
+1. Get a free Groq key from <https://console.groq.com/keys> and paste it into
+   **Settings → Integrations** (required for voice input and AI extraction).
+2. Optionally add a free Gemini key from <https://aistudio.google.com/apikey>
+   under **Backup AI Key** — it is used automatically when no Groq key is set.
 
 ## Using the app
 
