@@ -9,6 +9,7 @@ import React, {
   useReducer,
   useState,
 } from "react";
+import { useSession } from "next-auth/react";
 import {
   AppState,
   Category,
@@ -130,9 +131,12 @@ const StoreContext = createContext<StoreApi | null>(null);
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [loaded, setLoaded] = useState(false);
+  const { data: session } = useSession();
 
-  // Load data from server on mount
+  // Load data from server on mount (wait for session)
   useEffect(() => {
+    if (!session) return;
+    
     async function load() {
       try {
         const [txsResult, goalsResult, groqKeyResult, currencyResult] = await Promise.allSettled([
