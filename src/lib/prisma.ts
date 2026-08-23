@@ -11,7 +11,7 @@ function createPrismaClient() {
   // pgBouncer in transaction mode (port 6543) does not support prepared statements, which
   // Prisma uses. The DIRECT_URL bypasses pgBouncer and connects directly to Postgres.
   const connectionString =
-    process.env.DIRECT_URL ?? process.env.DATABASE_URL;
+    process.env.DATABASE_URL;
 
   const pool = new pg.Pool({
     connectionString,
