@@ -11,8 +11,10 @@ async function resolveKey() {
   const userId = session?.user?.id;
   if (!userId) return "";
   const { prisma } = await import("@/lib/prisma");
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { groqKey: true } });
-  return user?.groqKey ?? "";
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { groqKey: true, geminiKey: true } });
+  // Try Groq key first, then Gemini key
+  if (user?.groqKey) return user.groqKey;
+  return user?.geminiKey ?? "";
 }
 
 const SUPPORTED_LANGUAGES = ["en", "ar", "sq"];

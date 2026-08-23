@@ -44,6 +44,7 @@ const initialState: AppState = {
   goals: [],
   monthlySettings: {},
   groqKey: "",
+  geminiKey: "",
   currency: "EGP",
   categories: [] as Category[],
 };
@@ -58,6 +59,7 @@ type Action =
   | { type: "UPDATE_GOAL"; id: string; patch: Partial<SavingsGoal> }
   | { type: "DELETE_GOAL"; id: string }
   | { type: "SET_GROQ_KEY"; key: string }
+  | { type: "SET_GEMINI_KEY"; key: string }
   | { type: "SET_CURRENCY"; currency: string }
   | { type: "SET_CATEGORIES"; categories: Category[] };
 
@@ -103,6 +105,8 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, goals: state.goals.filter((g) => g.id !== action.id) };
     case "SET_GROQ_KEY":
       return { ...state, groqKey: action.key };
+    case "SET_GEMINI_KEY":
+      return { ...state, geminiKey: action.key };
     case "SET_CURRENCY":
       return { ...state, currency: action.currency };
     case "SET_CATEGORIES":
@@ -128,6 +132,7 @@ export interface StoreApi {
   updateGoal: (id: string, patch: Partial<SavingsGoal>) => Promise<void>;
   deleteGoal: (id: string) => Promise<void>;
   setGroqKey: (key: string) => Promise<void>;
+  setGeminiKey: (key: string) => Promise<void>;
   setCurrency: (currency: string) => Promise<void>;
 }
 
@@ -346,6 +351,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const setGeminiKeyVal = useCallback(async (key: string) => {
+    dispatch({ type: "SET_GEMINI_KEY", key });
+    try {
+      await updateGeminiKey(key);
+    } catch (err) {
+      console.error("Failed to update gemini key:", err);
+      document.dispatchEvent(new CustomEvent("toast", { detail: { message: "Failed to save Gemini key", type: "error" } }));
+    }
+  }, []);
+
   const setCategories = useCallback(async (categories: Category[]) => {
     dispatch({ type: "SET_CATEGORIES", categories });
   }, []);
@@ -362,6 +377,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       updateGoal: updateGoalById,
       deleteGoal: deleteGoalById,
       setGroqKey: setGroqKeyVal,
+      setGeminiKey: setGeminiKeyVal,
       setCurrency: setCurrencyVal,
       setCategories,
     }),

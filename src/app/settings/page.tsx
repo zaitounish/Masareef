@@ -7,17 +7,19 @@ import { useTheme } from "@/lib/theme";
 import { InstallPrompt } from "@/components/InstallPrompt";
 
 export default function SettingsPage() {
-  const { state, setMonthlySettings, setGroqKey, setCurrency: setStoreCurrency, addGoal, updateGoal, deleteGoal } = useStore();
+  const { state, setMonthlySettings, setGroqKey, setGeminiKey, setCurrency: setStoreCurrency, addGoal, updateGoal, deleteGoal } = useStore();
   const { theme, toggleTheme } = useTheme();
   const [selectedMonth, setSelectedMonth] = useState(() => monthKey(new Date()));
   const [income, setIncome] = useState("");
   const [budget, setBudget] = useState("");
   const [sadqaGoal, setSadqaGoal] = useState("");
   const [groqKey, setGroqKeyInput] = useState(state.groqKey);
+  const [geminiKeyInput, setGeminiKeyInput] = useState(state.geminiKey);
   const [currencyInput, setCurrencyInput] = useState(state.currency);
 
   // Keep input in sync when store loads from DB
   useEffect(() => { setGroqKeyInput(state.groqKey); }, [state.groqKey]);
+  useEffect(() => { setGeminiKeyInput(state.geminiKey); }, [state.geminiKey]);
   useEffect(() => { setCurrencyInput(state.currency); }, [state.currency]);
   const [savedFlash, setSavedFlash] = useState(false);
   const [goalTitle, setGoalTitle] = useState("");
@@ -47,8 +49,14 @@ export default function SettingsPage() {
     if (groqKey !== state.groqKey) {
       await setGroqKey(groqKey.trim());
     }
+    if (groqKeyInput !== state.groqKey) {
+      await setGroqKey(groqKeyInput.trim());
+    }
     if (currencyInput !== state.currency) {
       await setStoreCurrency(currencyInput.trim().toUpperCase() || "EGP");
+    }
+    if (geminiKeyInput !== state.geminiKey) {
+      await setGeminiKey(geminiKeyInput.trim());
     }
     setSavedFlash(true);
     setTimeout(() => setSavedFlash(false), 1800);
@@ -162,6 +170,25 @@ export default function SettingsPage() {
             />
             <p className="font-body-sm text-body-sm text-on-surface-variant mt-2">
               Used for voice-to-text AI transcription. Saved securely to your account.
+            </p>
+          </div>
+        </div>
+
+        <div className="border-t border-outline-variant/30 pt-6">
+          <h3 className="font-title-md text-title-md text-on-surface mb-4">AI Backup Key</h3>
+          <div>
+            <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+              GEMINI API KEY (Free Tier)
+            </label>
+            <input
+              type="password"
+              placeholder="AIza..."
+              value={state.geminiKey}
+              onChange={(e) => setGeminiKeyInput(e.target.value)}
+              className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface font-mono-data text-mono-data focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+            />
+            <p className="font-body-sm text-body-sm text-on-surface-variant mt-2">
+              Used as fallback when Groq API key is not available. Get free key from Google AI Studio.
             </p>
           </div>
         </div>

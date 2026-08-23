@@ -297,6 +297,30 @@ export async function updateGroqKey(key: string) {
 }
 
 // ============================
+// Gemini Key (Free Tier Backup)
+// ============================
+
+export async function getGeminiKey(): Promise<string> {
+  const userId = await getUserId();
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { geminiKey: true },
+  });
+  return user?.geminiKey ?? "";
+}
+
+export async function updateGeminiKey(key: string) {
+  const userId = await getUserId();
+  await prisma.user.update({
+    where: { id: userId },
+    data: { geminiKey: key },
+  });
+  return { success: true };
+}
+
+// ============================
+// Categories
+// ============================
 // Currency
 // ============================
 
