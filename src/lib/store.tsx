@@ -41,6 +41,41 @@ import {
 } from "./actions";
 
 const STORAGE_KEY = "masareef-store-v1";
+const MIGRATED_KEY = "masareef-migrated-v1";
+const MIGRATED_SIGS_KEY = "masareef-migrated-sigs";
+
+function toast(message: string, type: "error" | "success" = "error") {
+  document.dispatchEvent(new CustomEvent("toast", { detail: { message, type } }));
+}
+
+function txSig(t: { date: string; amount: number; description: string; category: string }) {
+  return `${t.date}|${t.amount}|${t.description}|${t.category}`;
+}
+
+function goalSig(g: { title: string; targetAmount: number }) {
+  return `${g.title}|${g.targetAmount}`;
+}
+
+async function runWithRetry<T>(fn: () => Promise<T>, failMsg: string): Promise<T | null> {
+  try {
+    return await fn();
+  } catch (firstErr) {
+    console.error("Action failed, retrying once:", firstErr);
+    await new Promise((r) => setTimeout(r, 800));
+    try {
+      return await fn();
+    } catch (err) {
+      console.error(failMsg, err);
+      toast(failMsg);
+      return null;
+    }
+  }
+}
+
+function unwrap<T>(result: PromiseSettledResult<T>): T {
+  if (result.status !== "fulfilled") throw result.reason;
+  return result.value;
+}
 
 const initialState: AppState = {
   transactions: [],
@@ -57,10 +92,12 @@ type Action =
   | { type: "ADD_TRANSACTION"; transaction: Transaction }
   | { type: "UPDATE_TRANSACTION"; id: string; patch: Partial<Transaction> }
   | { type: "DELETE_TRANSACTION"; id: string }
+  | { type: "RESTORE_TRANSACTION"; transaction: Transaction; index: number }
   | { type: "SET_MONTHLY_SETTINGS"; month: string; settings: MonthlySettings }
   | { type: "ADD_GOAL"; goal: SavingsGoal }
   | { type: "UPDATE_GOAL"; id: string; patch: Partial<SavingsGoal> }
   | { type: "DELETE_GOAL"; id: string }
+  | { type: "RESTORE_GOAL"; goal: SavingsGoal; index: number }
   | { type: "SET_GROQ_KEY"; key: string }
   | { type: "SET_GEMINI_KEY"; key: string }
   | { type: "SET_CURRENCY"; currency: string }
@@ -90,6 +127,11 @@ function reducer(state: AppState, action: Action): AppState {
         ...state,
         transactions: state.transactions.filter((t) => t.id !== action.id),
       };
+    case "RESTORE_TRANSACTION": {
+      const txs = [...state.transactions];
+      txs.splice(Math.min(action.index, txs.length), 0, action.transaction);
+      return { ...state, transactions: txs };
+    }
     case "SET_MONTHLY_SETTINGS":
       return {
         ...state,
@@ -106,6 +148,11 @@ function reducer(state: AppState, action: Action): AppState {
       };
     case "DELETE_GOAL":
       return { ...state, goals: state.goals.filter((g) => g.id !== action.id) };
+    case "RESTORE_GOAL": {
+      const goals = [...state.goals];
+      goals.splice(Math.min(action.index, goals.length), 0, action.goal);
+      return { ...state, goals };
+    }
     case "SET_GROQ_KEY":
       return { ...state, groqKey: action.key };
     case "SET_GEMINI_KEY":
@@ -142,11 +189,86 @@ export interface StoreApi {
 
 const StoreContext = createContext<StoreApi | null>(null);
 
+async function recoverLocalOnly(serverTxs: Transaction[], serverGoals: SavingsGoal[]): Promise<{ transactions: Transaction[]; goals: SavingsGoal[] }> {
+  let outTxs = serverTxs;
+  let outGoals = serverGoals;
+  try {
+    if (localStorage.getItem(MIGRATED_KEY)) {
+      return { transactions: outTxs, goals: outGoals };
+    }
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      localStorage.setItem(MIGRATED_KEY, "1");
+      return { transactions: outTxs, goals: outGoals };
+    }
+    const parsed = JSON.parse(raw);
+    const doneSigs = new Set<string>(
+      (() => { try { return JSON.parse(localStorage.getItem(MIGRATED_SIGS_KEY) ?? "[]"); } catch { return []; } })()
+    );
+    const serverTxSigs = new Set(serverTxs.map(txSig));
+    const serverGoalSigs = new Set(serverGoals.map(goalSig));
+    const localTxs: Transaction[] = Array.isArray(parsed?.transactions) ? parsed.transactions : [];
+    const localGoals: SavingsGoal[] = Array.isArray(parsed?.goals) ? parsed.goals : [];
+    let failed = false;
+    let recoveredCount = 0;
+
+    for (const t of localTxs) {
+      if (!t || typeof t.date !== "string" || !Number.isFinite(Number(t.amount))) continue;
+      const sig = txSig(t);
+      if (doneSigs.has(sig) || serverTxSigs.has(sig)) continue;
+      try {
+        const created = await createTransaction({
+          date: t.date,
+          amount: Number(t.amount),
+          description: t.description ?? "",
+          category: t.category,
+        });
+        outTxs = [...outTxs, created];
+        doneSigs.add(sig);
+        recoveredCount++;
+      } catch {
+        failed = true;
+        break;
+      }
+    }
+
+    for (const g of localGoals) {
+      if (!g || typeof g.title !== "string" || !Number.isFinite(Number(g.targetAmount))) continue;
+      const sig = goalSig(g);
+      if (doneSigs.has(sig) || serverGoalSigs.has(sig)) continue;
+      try {
+        const created = await createGoal({
+          title: g.title,
+          targetAmount: Number(g.targetAmount),
+          targetDate: g.targetDate,
+        });
+        outGoals = [...outGoals, created];
+        doneSigs.add(sig);
+        recoveredCount++;
+      } catch {
+        failed = true;
+        break;
+      }
+    }
+
+    localStorage.setItem(MIGRATED_SIGS_KEY, JSON.stringify(Array.from(doneSigs)));
+    if (!failed) {
+      localStorage.setItem(MIGRATED_KEY, "1");
+      if (recoveredCount > 0) toast(`Recovered ${recoveredCount} offline item(s) to your account`, "success");
+    }
+  } catch (err) {
+    console.error("Recovery merge failed:", err);
+  }
+  return { transactions: outTxs, goals: outGoals };
+}
+
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [loaded, setLoaded] = useState(false);
   const { data: session, status } = useSession();
   const loadedForUser = useRef<string | null>(null);
+  const hasSyncedOnce = useRef(false);
+  const loadSeq = useRef(0);
 
   // Load data from server once the session has resolved and is authenticated
   useEffect(() => {
@@ -157,106 +279,124 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const userId = session?.user?.id;
     if (!userId || loadedForUser.current === userId) return;
     loadedForUser.current = userId;
-    
+    const myRun = ++loadSeq.current;
+
     async function load() {
-      try {
-        const [txsResult, goalsResult, groqKeyResult, geminiKeyResult, currencyResult, categoriesResult] = await Promise.allSettled([
-          getTransactions(),
-          getGoals(),
-          getGroqKey(),
-          getGeminiKey(),
-          getCurrency(),
-          getCategories(),
-        ]);
+      const [
+        txsResult,
+        goalsResult,
+        groqKeyResult,
+        geminiKeyResult,
+        currencyResult,
+        categoriesResult,
+      ] = await Promise.allSettled([
+        getTransactions(),
+        getGoals(),
+        getGroqKey(),
+        getGeminiKey(),
+        getCurrency(),
+        getCategories(),
+      ]);
 
-        const transactions =
-          txsResult.status === "fulfilled" ? txsResult.value : [];
-        const goalsList =
-          goalsResult.status === "fulfilled" ? goalsResult.value : [];
-        const groqKeyValue =
-          groqKeyResult.status === "fulfilled" ? groqKeyResult.value : "";
-        const geminiKeyValue =
-          geminiKeyResult.status === "fulfilled" ? geminiKeyResult.value : "";
-        const currencyValue =
-          currencyResult.status === "fulfilled" ? currencyResult.value : "EGP";
+      if (loadSeq.current !== myRun) return;
 
-        // Fetch monthly settings for all months we have transactions in
-        const monthSet = new Set<string>();
-        for (const tx of transactions) {
-          monthSet.add(monthKey(tx.date));
-        }
-        // Also add current month
-        monthSet.add(monthKey(new Date()));
-
-        const settingsMap: Record<string, MonthlySettings> = {};
-        const monthFetches = await Promise.allSettled(
-          Array.from(monthSet).map(async (m) => {
-            try {
-              const s = await getMonthlySettings(m);
-              return { month: m, settings: s };
-            } catch {
-              return { month: m, settings: null };
-            }
-          })
+      const rejected = [txsResult, goalsResult, groqKeyResult, geminiKeyResult, currencyResult, categoriesResult].filter(
+        (r) => r.status === "rejected"
+      );
+      if (rejected.length > 0) {
+        // Never wipe visible data because a fetch failed — keep current state.
+        const unauthorized = rejected.some(
+          (r) => r.status === "rejected" && String((r.reason as Error)?.message ?? "").includes("Unauthorized")
         );
-
-        for (const result of monthFetches) {
-          if (
-            result.status === "fulfilled" &&
-            result.value.settings &&
-            !Array.isArray(result.value.settings)
-          ) {
-            const s = result.value.settings;
-            settingsMap[result.value.month] = {
-              income: s.income,
-              budget: s.budget,
-              sadqaGoal: s.sadqaGoal,
-            };
-          } else if (result.status === "fulfilled") {
-            settingsMap[result.value.month] = emptyMonthlySettings();
-          }
-        }
-
-        dispatch({
-          type: "LOADED",
-          state: {
-            transactions,
-            goals: goalsList,
-            monthlySettings: settingsMap,
-            groqKey: groqKeyValue,
-            geminiKey: geminiKeyValue,
-            currency: currencyValue,
-            categories:
-              categoriesResult.status === "fulfilled"
-                ? categoriesResult.value.map((c) => c.name)
-                : [],
-          },
-        });
-      } catch (err) {
-        console.error("Failed to load data from server:", err);
-        // Fallback: try localStorage
-        try {
-          const raw = localStorage.getItem(STORAGE_KEY);
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            dispatch({ type: "LOADED", state: parsed });
-          }
-        } catch {}
-      } finally {
+        toast(
+          unauthorized
+            ? "Session expired — please sign in again"
+            : "Sync failed — keeping your current data"
+        );
         setLoaded(true);
+        return;
       }
+
+      const transactions = unwrap(txsResult);
+      const goalsList = unwrap(goalsResult);
+      const groqKeyValue = unwrap(groqKeyResult);
+      const geminiKeyValue = unwrap(geminiKeyResult);
+      const currencyValue = unwrap(currencyResult);
+
+      // One-time rescue of items stranded locally by earlier sync failures
+      const recovered = await recoverLocalOnly(transactions, goalsList);
+      if (loadSeq.current !== myRun) return;
+
+      // Fetch monthly settings for all months we have transactions in
+      const monthSet = new Set<string>();
+      for (const tx of recovered.transactions) {
+        monthSet.add(monthKey(tx.date));
+      }
+      monthSet.add(monthKey(new Date()));
+
+      const settingsMap: Record<string, MonthlySettings> = {};
+      const monthFetches = await Promise.allSettled(
+        Array.from(monthSet).map(async (m) => {
+          try {
+            const s = await getMonthlySettings(m);
+            return { month: m, settings: s };
+          } catch {
+            return { month: m, settings: null };
+          }
+        })
+      );
+      if (loadSeq.current !== myRun) return;
+
+      for (const result of monthFetches) {
+        if (
+          result.status === "fulfilled" &&
+          result.value.settings &&
+          !Array.isArray(result.value.settings)
+        ) {
+          const s = result.value.settings;
+          settingsMap[result.value.month] = {
+            income: s.income,
+            budget: s.budget,
+            sadqaGoal: s.sadqaGoal,
+          };
+        } else if (result.status === "fulfilled") {
+          settingsMap[result.value.month] = emptyMonthlySettings();
+        }
+      }
+
+      hasSyncedOnce.current = true;
+      dispatch({
+        type: "LOADED",
+        state: {
+          transactions: recovered.transactions,
+          goals: recovered.goals,
+          monthlySettings: settingsMap,
+          groqKey: groqKeyValue,
+          geminiKey: geminiKeyValue,
+          currency: currencyValue,
+          categories: unwrap(categoriesResult).map((c) => c.name),
+        },
+      });
+      setLoaded(true);
     }
     load();
   }, [status, session]);
 
-  // Persist to localStorage as backup (for offline/access)
+  // Persist to localStorage ONLY after at least one fully-successful server sync,
+  // so failed loads can never overwrite a good backup with empty state.
   useEffect(() => {
-    if (loaded) {
+    if (loaded && hasSyncedOnce.current) {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       } catch {}
     }
   }, [state, loaded]);
+
+  // Latest state for rollback snapshots inside async callbacks
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   const addTransaction = useCallback(async (tx: {
     date: string;
@@ -264,112 +404,97 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     description: string;
     category: Category;
   }): Promise<Transaction | null> => {
-    try {
-      const created = await createTransaction(tx);
-      dispatch({ type: "ADD_TRANSACTION", transaction: created });
-      return created;
-    } catch (err) {
-      console.error("Failed to create transaction:", err);
-      document.dispatchEvent(new CustomEvent("toast", { detail: { message: "Failed to save expense", type: "error" } }));
-      return null;
-    }
+    const created = await runWithRetry(() => createTransaction(tx), "Failed to save expense");
+    if (!created) return null;
+    dispatch({ type: "ADD_TRANSACTION", transaction: created });
+    return created;
   }, []);
 
   const updateTransactionById = useCallback(async (id: string, patch: { date?: string; amount?: number; description?: string; category?: Category }) => {
+    const prev = stateRef.current.transactions.find((t) => t.id === id);
     dispatch({ type: "UPDATE_TRANSACTION", id, patch });
-    try {
-      await updateTransaction(id, patch);
-    } catch (err) {
-      console.error("Failed to update transaction:", err);
-      document.dispatchEvent(new CustomEvent("toast", { detail: { message: "Failed to update expense", type: "error" } }));
+    const result = await runWithRetry(() => updateTransaction(id, patch), "Failed to update expense");
+    if (result === null && prev) {
+      dispatch({ type: "UPDATE_TRANSACTION", id, patch: prev });
     }
   }, []);
 
   const deleteTransactionById = useCallback(async (id: string) => {
+    const index = stateRef.current.transactions.findIndex((t) => t.id === id);
+    const prev = index >= 0 ? stateRef.current.transactions[index] : undefined;
     dispatch({ type: "DELETE_TRANSACTION", id });
-    try {
-      await deleteTransaction(id);
-    } catch (err) {
-      console.error("Failed to delete transaction:", err);
-      document.dispatchEvent(new CustomEvent("toast", { detail: { message: "Failed to delete expense", type: "error" } }));
+    const result = await runWithRetry(() => deleteTransaction(id), "Failed to delete expense");
+    if (result === null && prev) {
+      dispatch({ type: "RESTORE_TRANSACTION", transaction: prev, index });
     }
   }, []);
 
   const setMonthlySettingsForMonth = useCallback(async (month: string, settings: MonthlySettings) => {
+    const prev = stateRef.current.monthlySettings[month];
     dispatch({ type: "SET_MONTHLY_SETTINGS", month, settings });
-    try {
-      await upsertMonthlySettings({
+    const result = await runWithRetry(
+      () => upsertMonthlySettings({
         month,
         income: settings.income,
         budget: settings.budget,
         sadqaGoal: settings.sadqaGoal,
+      }),
+      "Failed to save settings"
+    );
+    if (result === null) {
+      dispatch({
+        type: "SET_MONTHLY_SETTINGS",
+        month,
+        settings: prev ?? emptyMonthlySettings(),
       });
-    } catch (err) {
-      console.error("Failed to save monthly settings:", err);
-      document.dispatchEvent(new CustomEvent("toast", { detail: { message: "Failed to save settings", type: "error" } }));
     }
   }, []);
 
   const addGoalGoal = useCallback(async (goal: { title: string; targetAmount: number; targetDate?: string }): Promise<SavingsGoal | null> => {
-    try {
-      const created = await createGoal(goal);
-      dispatch({ type: "ADD_GOAL", goal: created });
-      return created;
-    } catch (err) {
-      console.error("Failed to create goal:", err);
-      document.dispatchEvent(new CustomEvent("toast", { detail: { message: "Failed to create goal", type: "error" } }));
-      return null;
-    }
+    const created = await runWithRetry(() => createGoal(goal), "Failed to create goal");
+    if (!created) return null;
+    dispatch({ type: "ADD_GOAL", goal: created });
+    return created;
   }, []);
 
   const updateGoalById = useCallback(async (id: string, patch: Partial<SavingsGoal>) => {
+    const prev = stateRef.current.goals.find((g) => g.id === id);
     dispatch({ type: "UPDATE_GOAL", id, patch });
-    try {
-      await updateGoal(id, patch);
-    } catch (err) {
-      console.error("Failed to update goal:", err);
-      document.dispatchEvent(new CustomEvent("toast", { detail: { message: "Failed to update goal", type: "error" } }));
+    const result = await runWithRetry(() => updateGoal(id, patch), "Failed to update goal");
+    if (result === null && prev) {
+      dispatch({ type: "UPDATE_GOAL", id, patch: prev });
     }
   }, []);
 
   const deleteGoalById = useCallback(async (id: string) => {
+    const index = stateRef.current.goals.findIndex((g) => g.id === id);
+    const prev = index >= 0 ? stateRef.current.goals[index] : undefined;
     dispatch({ type: "DELETE_GOAL", id });
-    try {
-      await deleteGoal(id);
-    } catch (err) {
-      console.error("Failed to delete goal:", err);
-      document.dispatchEvent(new CustomEvent("toast", { detail: { message: "Failed to delete goal", type: "error" } }));
+    const result = await runWithRetry(() => deleteGoal(id), "Failed to delete goal");
+    if (result === null && prev) {
+      dispatch({ type: "RESTORE_GOAL", goal: prev, index });
     }
   }, []);
 
   const setGroqKeyVal = useCallback(async (key: string) => {
+    const prev = stateRef.current.groqKey;
     dispatch({ type: "SET_GROQ_KEY", key });
-    try {
-      await updateGroqKey(key);
-    } catch (err) {
-      console.error("Failed to update groq key:", err);
-      document.dispatchEvent(new CustomEvent("toast", { detail: { message: "Failed to save Groq key", type: "error" } }));
-    }
+    const result = await runWithRetry(() => updateGroqKey(key), "Failed to save Groq key");
+    if (result === null) dispatch({ type: "SET_GROQ_KEY", key: prev });
   }, []);
 
   const setCurrencyVal = useCallback(async (currency: string) => {
+    const prev = stateRef.current.currency;
     dispatch({ type: "SET_CURRENCY", currency });
-    try {
-      await updateCurrency(currency);
-    } catch (err) {
-      console.error("Failed to update currency:", err);
-      document.dispatchEvent(new CustomEvent("toast", { detail: { message: "Failed to save currency", type: "error" } }));
-    }
+    const result = await runWithRetry(() => updateCurrency(currency), "Failed to save currency");
+    if (result === null) dispatch({ type: "SET_CURRENCY", currency: prev });
   }, []);
 
   const setGeminiKeyVal = useCallback(async (key: string) => {
+    const prev = stateRef.current.geminiKey;
     dispatch({ type: "SET_GEMINI_KEY", key });
-    try {
-      await updateGeminiKey(key);
-    } catch (err) {
-      console.error("Failed to update gemini key:", err);
-      document.dispatchEvent(new CustomEvent("toast", { detail: { message: "Failed to save Gemini key", type: "error" } }));
-    }
+    const result = await runWithRetry(() => updateGeminiKey(key), "Failed to save Gemini key");
+    if (result === null) dispatch({ type: "SET_GEMINI_KEY", key: prev });
   }, []);
 
   const setCategories = useCallback(async (categories: Category[]) => {
@@ -392,7 +517,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setCurrency: setCurrencyVal,
       setCategories,
     }),
-    [state, loaded, addTransaction, updateTransactionById, deleteTransactionById, setMonthlySettingsForMonth, addGoalGoal, updateGoalById, deleteGoalById, setGroqKeyVal, setCurrencyVal]
+    [state, loaded, addTransaction, updateTransactionById, deleteTransactionById, setMonthlySettingsForMonth, addGoalGoal, updateGoalById, deleteGoalById, setGroqKeyVal, setCurrencyVal, setGeminiKeyVal, setCategories]
   );
 
   return <StoreContext.Provider value={api}>{children}</StoreContext.Provider>;

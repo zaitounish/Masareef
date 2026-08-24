@@ -18,10 +18,22 @@ export default function SettingsPage() {
   const [geminiKeyInput, setGeminiKeyInput] = useState(state.geminiKey);
   const [currencyInput, setCurrencyInput] = useState(state.currency);
 
-  // Keep input in sync when store loads from DB
-  useEffect(() => { setGroqKeyInput(state.groqKey); }, [state.groqKey]);
-  useEffect(() => { setGeminiKeyInput(state.geminiKey); }, [state.geminiKey]);
-  useEffect(() => { setCurrencyInput(state.currency); }, [state.currency]);
+  // Keep inputs in sync when store loads from DB (render-time adjustment pattern)
+  const [lastStoreGroqKey, setLastStoreGroqKey] = useState(state.groqKey);
+  if (state.groqKey !== lastStoreGroqKey) {
+    setLastStoreGroqKey(state.groqKey);
+    setGroqKeyInput(state.groqKey);
+  }
+  const [lastStoreGeminiKey, setLastStoreGeminiKey] = useState(state.geminiKey);
+  if (state.geminiKey !== lastStoreGeminiKey) {
+    setLastStoreGeminiKey(state.geminiKey);
+    setGeminiKeyInput(state.geminiKey);
+  }
+  const [lastStoreCurrency, setLastStoreCurrency] = useState(state.currency);
+  if (state.currency !== lastStoreCurrency) {
+    setLastStoreCurrency(state.currency);
+    setCurrencyInput(state.currency);
+  }
   const [savedFlash, setSavedFlash] = useState(false);
   const [goalTitle, setGoalTitle] = useState("");
   const [goalTarget, setGoalTarget] = useState("");
@@ -38,23 +50,59 @@ export default function SettingsPage() {
       setCategories(list.map((c) => c.name));
     } catch (err) {
       console.error("Failed to load categories:", err);
+      document.dispatchEvent(
+        new CustomEvent("toast", { detail: { message: "Failed to load categories", type: "error" } })
+      );
     }
   };
 
   useEffect(() => {
-    refreshCategories();
+    let cancelled = false;
+    (async () => {
+      try {
+        const list = await getCategories();
+        if (cancelled) return;
+        setManagedCategories(list.map((c) => ({ id: c.id, name: c.name })));
+        setCategories(list.map((c) => c.name));
+      } catch (err) {
+        console.error("Failed to load categories:", err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleAddCategory = async () => {
     const name = newCategory.trim();
     if (!name) return;
+    if (
+      managedCategories.some((c) => c.name.toLowerCase() === name.toLowerCase())
+    ) {
+      document.dispatchEvent(
+        new CustomEvent("toast", { detail: { message: `"${name}" already exists`, type: "error" } })
+      );
+      return;
+    }
     try {
       await createCategory({ name });
       setNewCategory("");
       await refreshCategories();
+      document.dispatchEvent(
+        new CustomEvent("toast", { detail: { message: `Category "${name}" added`, type: "success" } })
+      );
     } catch (err) {
       console.error("Failed to create category:", err);
+      const msg = String((err as Error)?.message ?? "");
+      document.dispatchEvent(
+        new CustomEvent("toast", {
+          detail: {
+            message: msg.includes("Unique") || msg.includes("P2002") ? `"${name}" already exists` : "Failed to add category — please sign in and try again",
+            type: "error",
+          },
+        })
+      );
     }
   };
 
@@ -64,6 +112,9 @@ export default function SettingsPage() {
       await refreshCategories();
     } catch (err) {
       console.error("Failed to delete category:", err);
+      document.dispatchEvent(
+        new CustomEvent("toast", { detail: { message: "Failed to delete category", type: "error" } })
+      );
     }
   };
 
@@ -206,6 +257,12 @@ export default function SettingsPage() {
               onChange={(e) => setGroqKeyInput(e.target.value)}
               className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface font-mono-data text-mono-data focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
             />
+            {state.groqKey && (
+              <p className="font-body-sm text-body-sm text-primary mt-1 flex items-center gap-1">
+                <span className="material-symbols-outlined text-[14px]">check_circle</span>
+                Key saved to your account
+              </p>
+            )}
             <p className="font-body-sm text-body-sm text-on-surface-variant mt-2">
               Required for voice input and AI expense extraction. Get a free key at{" "}
               <a
@@ -234,6 +291,12 @@ export default function SettingsPage() {
               onChange={(e) => setGeminiKeyInput(e.target.value)}
               className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface font-mono-data text-mono-data focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
             />
+            {state.geminiKey && (
+              <p className="font-body-sm text-body-sm text-primary mt-1 flex items-center gap-1">
+                <span className="material-symbols-outlined text-[14px]">check_circle</span>
+                Key saved to your account
+              </p>
+            )}
             <p className="font-body-sm text-body-sm text-on-surface-variant mt-2">
               Used automatically when no Groq key is set (or Groq fails). Get a free key at{" "}
               <a

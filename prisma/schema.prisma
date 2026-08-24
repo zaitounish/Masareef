@@ -69,7 +69,6 @@ model VerificationToken {
 model Transaction {
   id          String   @id @default(cuid())
   userId      String
-  categoryId  String?  @unique
   date        DateTime
   amount      Float
   description String

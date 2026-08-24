@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveUserKeys } from "@/lib/api-keys";
+import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
 
@@ -8,17 +9,18 @@ const GEMINI_MODEL = "gemini-2.5-flash";
 
 const SUPPORTED_LANGUAGES = ["en", "ar", "sq"];
 
-const ARABIC_SYSTEM_PROMPT = (currency: string) => `You extract expense details from short Egyptian Arabic voice notes.
+const DEFAULT_CATEGORIES = ["Food", "Transportation", "Lifestyle", "Not a necessity", "Sadqa", "Not Settled"];
+
+function categoryListBlock(categories: string[]) {
+  return categories.map((c) => `- ${c}`).join("\n");
+}
+
+const ARABIC_SYSTEM_PROMPT = (currency: string, categories: string[]) => `You extract expense details from short Egyptian Arabic voice notes.
 Return ONLY a JSON object with exactly these keys:
 {"Amount": <number, in ${currency}, 0 if not mentioned>, "Description": <short English summary>, "Category": <one of the allowed categories>}
 
 Allowed categories (choose exactly one, strictly):
-- Food
-- Transportation
-- Lifestyle
-- Not a necessity
-- Sadqa
-- Not Settled
+${categoryListBlock(categories)}
 
 Rules:
 - Amount must be a plain number (no currency symbols).
@@ -26,17 +28,12 @@ Rules:
 - Sadqa and charity money goes to "Sadqa".
 - If the person is unsure whether an amount was paid or returned, use "Not Settled"`;
 
-const ENGLISH_SYSTEM_PROMPT = (currency: string) => `You extract expense details from short English voice notes.
+const ENGLISH_SYSTEM_PROMPT = (currency: string, categories: string[]) => `You extract expense details from short English voice notes.
 Return ONLY a JSON object with exactly these keys:
 {"Amount": <number, in ${currency}, 0 if not mentioned>, "Description": <short English summary>, "Category": <one of the allowed categories>}
 
 Allowed categories (choose exactly one, strictly):
-- Food
-- Transportation
-- Lifestyle
-- Not a necessity
-- Sadqa
-- Not Settled
+${categoryListBlock(categories)}
 
 Rules:
 - Amount must be a plain number (no currency symbols).
@@ -44,34 +41,29 @@ Rules:
 - Sadqa and charity money goes to "Sadqa".
 - If the person is unsure whether an amount was paid or returned, use "Not Settled"`;
 
-const ALBANIAN_SYSTEM_PROMPT = (currency: string) => `You extract expense details from short Albanian voice notes.
-Çdo rezultat duhet të zgjidhet në formatin JSON me këtë çelësim exact:
-{"Amount": <number, në ${currency}, 0 nëse jo i shpeshuar>, "Description": <summary angleshkë të thjeshtë>, "Category": <një prej kategorive permitë>}
+const ALBANIAN_SYSTEM_PROMPT = (currency: string, categories: string[]) => `You extract expense details from short Albanian voice notes.
+Çdo rezultat duhet të zgjidhet në formatin JSON me këtë çelës saktë:
+{"Amount": <number, në ${currency}, 0 nëse nuk përmendet>, "Description": <përmbledhje e thjeshtë në anglisht>, "Category": <një nga kategoritë e lejuara>}
 
-Kategorite allowed (zgjedhni të njëjtën, vetëm e njëjtë):
-- Food
-- Transportation
-- Lifestyle
-- Not a necessity
-- Sadqa
-- Not Settled
+Kategoritë e lejuara (zgjidh vetëm një, rreptësisht):
+${categoryListBlock(categories)}
 
-Rregull:
-- Amounti duhet të jetë numër i thjeshtë (nuk përfshij symbole valute).
-- Nëse kategori i keqenangtësisht ose i mungosur, përdorni "Not Settled".
-- Sadqa dhe shpenzurë charity japemi "Sadqa".
-- Nëse persona është duke pakëngjallur nëse amount i pagesë payet ose kthehet, përdorni "Not Settled"`;
+Rregulla:
+- Amounti duhet të jetë numër i thjeshtë (pa simbole valute).
+- Nëse kategoria është e paqartë ose mungon, përdor "Not Settled".
+- Sadqa dhe paratë e bamirësisë shkojnë te "Sadqa".
+- Nëse personi nuk është i sigurt nëse shuma është paguar apo kthyer, përdor "Not Settled"`;
 
-const getSystemPrompt = (language: string, currency: string) => {
+const getSystemPrompt = (language: string, currency: string, categories: string[]) => {
   switch (language) {
     case "ar":
-      return ARABIC_SYSTEM_PROMPT(currency);
+      return ARABIC_SYSTEM_PROMPT(currency, categories);
     case "en":
-      return ENGLISH_SYSTEM_PROMPT(currency);
+      return ENGLISH_SYSTEM_PROMPT(currency, categories);
     case "sq":
-      return ALBANIAN_SYSTEM_PROMPT(currency);
+      return ALBANIAN_SYSTEM_PROMPT(currency, categories);
     default:
-      return ARABIC_SYSTEM_PROMPT(currency);
+      return ARABIC_SYSTEM_PROMPT(currency, categories);
   }
 };
 
@@ -156,7 +148,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const { groqKey, geminiKey } = await resolveUserKeys();
+    const { userId, groqKey, geminiKey } = await resolveUserKeys();
     if (!groqKey && !geminiKey) {
       return NextResponse.json(
         { error: "No API key configured. Add your Groq or Gemini key in Settings." },
@@ -164,7 +156,18 @@ export async function POST(req: Request) {
       );
     }
 
-    const systemPrompt = getSystemPrompt(language, currency);
+    let allowedCategories = [...DEFAULT_CATEGORIES];
+    if (userId) {
+      const userCategories = await prisma.category.findMany({
+        where: { userId },
+        select: { name: true },
+      });
+      allowedCategories = Array.from(
+        new Set([...DEFAULT_CATEGORIES, ...userCategories.map((c) => c.name)])
+      );
+    }
+
+    const systemPrompt = getSystemPrompt(language, currency, allowedCategories);
 
     let raw = "";
     let lastError = "";
@@ -210,9 +213,8 @@ export async function POST(req: Request) {
         : typeof parsed.description === "string"
           ? parsed.description
           : text;
-    const defaultCategories = ["Food", "Transportation", "Lifestyle", "Not a necessity", "Sadqa", "Not Settled"];
     let category = String(parsed.Category ?? parsed.category ?? "").trim();
-    if (!defaultCategories.includes(category)) {
+    if (!allowedCategories.includes(category)) {
       category = "Not Settled";
     }
 
