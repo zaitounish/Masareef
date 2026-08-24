@@ -17,6 +17,7 @@ import {
   MonthlySettings,
   SavingsGoal,
   Transaction,
+  currentMonthKey,
   emptyMonthlySettings,
   monthKey,
 } from "./types";
@@ -590,37 +591,104 @@ export function useCategoryBreakdown(month: string): {
   }, [state.transactions, month]);
 }
 
-export function usePacingData(month: string) {
+export interface PacingPoint {
+  day: string;
+  ideal: number;
+  remaining: number | null;
+}
+
+export interface PacingData {
+  points: PacingPoint[];
+  budget: number;
+  spentSoFar: number;
+  daysElapsed: number;
+  daysInMonth: number;
+  paceDelta: number | null;
+  safeDailySpend: number | null;
+}
+
+/**
+ * Budget pacing compares actual remaining budget against a straight-line
+ * "ideal" burn-down from full budget to zero across the month.
+ *
+ * - Past months show the whole month; the current month stops at today;
+ *   future months only render the ideal line.
+ * - paceDelta > 0 means you have spent less than the ideal pace so far
+ *   (money left over); < 0 means you are burning faster than planned.
+ * - safeDailySpend is what you can spend per remaining day (today included)
+ *   to land exactly on budget.
+ */
+export function usePacingData(month: string): PacingData {
   const { state } = useStore();
   return useMemo(() => {
+    const empty: PacingData = {
+      points: [],
+      budget: 0,
+      spentSoFar: 0,
+      daysElapsed: 0,
+      daysInMonth: 0,
+      paceDelta: null,
+      safeDailySpend: null,
+    };
     const settings = state.monthlySettings[month] ?? emptyMonthlySettings();
     const budget = settings.budget || settings.income;
-    const monthTxs = state.transactions.filter((t) => monthKey(t.date) === month);
+    if (!budget) return empty;
+
     const daysInMonth = new Date(
       Number(month.slice(0, 4)),
       Number(month.slice(5, 7)),
       0
     ).getDate();
+
+    const nowKey = currentMonthKey();
+    const isPast = month < nowKey;
+    const isFuture = month > nowKey;
     const today = new Date().getDate();
+    const daysElapsed = isPast ? daysInMonth : isFuture ? 0 : today;
+
     const dailySpend = new Map<number, number>();
-    for (const tx of monthTxs) {
-      const day = Number(tx.date.slice(8, 10));
+    for (const tx of state.transactions) {
+      if (monthKey(tx.date) !== month) continue;
+      const day = Math.min(daysInMonth, Math.max(1, Number(tx.date.slice(8, 10))));
       dailySpend.set(day, (dailySpend.get(day) ?? 0) + tx.amount);
     }
-    const points = [];
+
+    // Cumulative spend at the end of each day
+    const cumByDay: number[] = new Array(daysInMonth + 1).fill(0);
     for (let day = 1; day <= daysInMonth; day++) {
-      const spent = Array.from(dailySpend.entries())
-        .filter(([d]) => d <= day)
-        .reduce((s, [, v]) => s + v, 0);
-      const ideal = day === 1 ? budget : Math.max(0, budget * (1 - (day - 1) / daysInMonth));
+      cumByDay[day] = cumByDay[day - 1] + (dailySpend.get(day) ?? 0);
+    }
+    const spentSoFar = cumByDay[daysElapsed];
+
+    const points: PacingPoint[] = [];
+    for (let day = 1; day <= daysInMonth; day++) {
+      const ideal = Math.max(0, Math.round(budget * (1 - day / daysInMonth)));
       points.push({
         day: String(day),
-        budget: day > today ? null : day === 1 ? budget : Math.max(0, budget - spent),
-        ideal: Math.round(ideal),
-        spent,
+        ideal,
+        remaining:
+          day <= daysElapsed
+            ? Math.max(0, Math.round(budget - cumByDay[day]))
+            : null,
       });
     }
-    return points;
+
+    if (isFuture || !daysElapsed) {
+      return { ...empty, points, budget, daysInMonth };
+    }
+
+    const idealSpentSoFar = (budget / daysInMonth) * daysElapsed;
+    const daysLeft = isPast ? 0 : daysInMonth - today + 1;
+    return {
+      points,
+      budget,
+      spentSoFar,
+      daysElapsed,
+      daysInMonth,
+      paceDelta: Math.round(idealSpentSoFar - spentSoFar),
+      safeDailySpend:
+        daysLeft > 0 ? Math.round(Math.max(0, budget - spentSoFar) / daysLeft) : null,
+    };
   }, [state.transactions, state.monthlySettings, month]);
 }
 

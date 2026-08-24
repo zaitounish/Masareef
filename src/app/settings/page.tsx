@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { useStore, useMonthTotals } from "@/lib/store";
-import { formatAmount, monthKey, monthLabel } from "@/lib/types";
+import { formatAmount, monthKey, monthLabel, MonthlySettings } from "@/lib/types";
 import { createCategory, deleteCategory, getCategories } from "@/lib/actions";
 import { useTheme } from "@/lib/theme";
 import { InstallPrompt } from "@/components/InstallPrompt";
@@ -11,9 +11,6 @@ export default function SettingsPage() {
   const { state, setMonthlySettings, setGroqKey, setGeminiKey, setCurrency: setStoreCurrency, setCategories, addGoal, updateGoal, deleteGoal } = useStore();
   const { theme, toggleTheme } = useTheme();
   const [selectedMonth, setSelectedMonth] = useState(() => monthKey(new Date()));
-  const [income, setIncome] = useState("");
-  const [budget, setBudget] = useState("");
-  const [sadqaGoal, setSadqaGoal] = useState("");
   const [groqKey, setGroqKeyInput] = useState(state.groqKey);
   const [geminiKeyInput, setGeminiKeyInput] = useState(state.geminiKey);
   const [currencyInput, setCurrencyInput] = useState(state.currency);
@@ -122,21 +119,44 @@ export default function SettingsPage() {
   const totals = useMonthTotals(selectedMonth);
   const canSweep = totals.remaining > 0 && state.goals.length > 0;
 
-  const loadMonth = (month: string) => {
-    setSelectedMonth(month);
-    const s = state.monthlySettings[month];
-    setIncome(s ? String(s.income) : "");
-    setBudget(s ? String(s.budget) : "");
-    setSadqaGoal(s ? String(s.sadqaGoal) : "");
-  };
+  // Monthly setup values mirror the store for the selected month; typing
+  // creates a per-field override so editing one field never touches the others.
+  const [monthFieldOverrides, setMonthFieldOverrides] = useState<
+    Record<string, string>
+  >({});
+  const monthFieldValue = (field: string) =>
+    monthFieldOverrides[`${selectedMonth}:${field}`] ??
+    (current ? String(current[field as keyof MonthlySettings]) : "");
+  const setMonthFieldValue = (field: string, value: string) =>
+    setMonthFieldOverrides((prev) => ({
+      ...prev,
+      [`${selectedMonth}:${field}`]: value,
+    }));
+  const income = monthFieldValue("income");
+  const budget = monthFieldValue("budget");
+  const sadqaGoal = monthFieldValue("sadqaGoal");
 
   const handleSave = async () => {
-    const inc = Number(income) || 0;
-    const bud = Number(budget) || inc;
+    // Empty fields keep their previously saved value instead of resetting to 0
+    const parseOr = (raw: string, fallback: number) => {
+      const n = Number(raw);
+      return raw !== "" && Number.isFinite(n) && n >= 0 ? Math.round(n) : fallback;
+    };
+    const prev = current ?? { income: 0, budget: 0, sadqaGoal: 0 };
+    const inc = parseOr(income, prev.income);
+    const bud = parseOr(budget, prev.budget > 0 ? prev.budget : inc);
+    const sadqa = parseOr(sadqaGoal, prev.sadqaGoal);
     await setMonthlySettings(selectedMonth, {
       income: inc,
       budget: bud,
-      sadqaGoal: Number(sadqaGoal) || 0,
+      sadqaGoal: sadqa,
+    });
+    setMonthFieldOverrides((p) => {
+      const next = { ...p };
+      delete next[`${selectedMonth}:income`];
+      delete next[`${selectedMonth}:budget`];
+      delete next[`${selectedMonth}:sadqaGoal`];
+      return next;
     });
     if (groqKey !== state.groqKey) {
       await setGroqKey(groqKey.trim());
@@ -189,14 +209,15 @@ export default function SettingsPage() {
             <input
               type="month"
               value={selectedMonth}
-              onChange={(e) => e.target.value && loadMonth(e.target.value)}
+              onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
               className="bg-surface-container-high border border-outline-variant rounded-lg px-3 py-1 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
             />
           </div>
 
           <p className="font-body-sm text-body-sm text-on-surface-variant mb-4">
             Since your salary fluctuates, you can set a specific income for this month
-            to track your pacing accurately.
+            to track your pacing accurately. Values are pre-filled — edit only what
+            you want to change.
           </p>
 
           <div className="flex flex-col gap-4">
@@ -208,8 +229,8 @@ export default function SettingsPage() {
                 type="number"
                 min={0}
                 value={income}
-                onChange={(e) => setIncome(e.target.value)}
-                placeholder={current ? String(current.income) : "e.g. 50000"}
+                onChange={(e) => setMonthFieldValue("income", e.target.value)}
+                placeholder="e.g. 50000"
                 className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
               />
             </div>
@@ -222,8 +243,8 @@ export default function SettingsPage() {
                 type="number"
                 min={0}
                 value={budget}
-                onChange={(e) => setBudget(e.target.value)}
-                placeholder={current ? String(current.budget) : "Defaults to income"}
+                onChange={(e) => setMonthFieldValue("budget", e.target.value)}
+                placeholder="Defaults to income"
                 className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
               />
             </div>
@@ -236,8 +257,8 @@ export default function SettingsPage() {
                 type="number"
                 min={0}
                 value={sadqaGoal}
-                onChange={(e) => setSadqaGoal(e.target.value)}
-                placeholder={current ? String(current.sadqaGoal) : "e.g. 2000"}
+                onChange={(e) => setMonthFieldValue("sadqaGoal", e.target.value)}
+                placeholder="e.g. 2000"
                 className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
               />
             </div>

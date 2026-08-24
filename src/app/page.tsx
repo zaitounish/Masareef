@@ -336,63 +336,88 @@ export default function Dashboard() {
               actionLabel="Set income"
             />
           ) : (
-            <div className="h-48 mt-4">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart
-                  data={pacing}
-                  margin={{ top: 5, right: 0, left: -20, bottom: 0 }}
-                >
-                  <CartesianGrid
-                    strokeDasharray="3 3"
-                    stroke="var(--color-outline-variant)"
-                    vertical={false}
-                  />
-                  <XAxis
-                    dataKey="day"
-                    stroke="var(--color-on-surface-variant)"
-                    fontSize={12}
-                    tickLine={false}
-                    axisLine={false}
-                    interval="preserveStartEnd"
-                  />
-                  <YAxis
-                    stroke="var(--color-on-surface-variant)"
-                    fontSize={12}
-                    tickLine={false}
-                    axisLine={false}
-                    domain={[0, totals.budget]}
-                    tickFormatter={(v: number) => `${Math.round(v / 1000)}k`}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: "var(--color-surface-container-high)",
-                      borderColor: "var(--color-outline-variant)",
-                      borderRadius: "8px",
-                    }}
-                    itemStyle={{ color: "var(--color-on-surface)" }}
-                    formatter={(value, name) => [
-                      `${formatAmount(Number(value))} ${state.currency}`,
-                      name === "ideal" ? "Ideal" : "Remaining",
-                    ]}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="ideal"
-                    stroke="var(--color-outline)"
-                    strokeWidth={2}
-                    strokeDasharray="5 5"
-                    dot={false}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="budget"
-                    stroke="var(--color-primary)"
-                    strokeWidth={3}
-                    dot={{ r: 4, fill: "var(--color-primary)" }}
-                  />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
+            <>
+              {pacing.paceDelta !== null && (
+                <div className="flex flex-col gap-0.5">
+                  <p className={`font-label-caps text-label-caps ${pacing.paceDelta >= 0 ? "text-secondary" : "text-error"}`}>
+                    {pacing.paceDelta >= 0
+                      ? `${formatAmount(pacing.paceDelta)} ${state.currency} under pace`
+                      : `${formatAmount(-pacing.paceDelta)} ${state.currency} over pace`}
+                  </p>
+                  {pacing.safeDailySpend !== null && (
+                    <p className="font-body-sm text-body-sm text-on-surface-variant">
+                      Safe to spend ≈{" "}
+                      <span className="font-mono-data text-mono-data text-on-surface">
+                        {formatAmount(pacing.safeDailySpend)} {state.currency}
+                      </span>{" "}
+                      / day for the rest of the month.
+                    </p>
+                  )}
+                </div>
+              )}
+              <div className="h-48 mt-4">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={pacing.points}
+                    margin={{ top: 5, right: 0, left: -20, bottom: 0 }}
+                  >
+                    <CartesianGrid
+                      strokeDasharray="3 3"
+                      stroke="var(--color-outline-variant)"
+                      vertical={false}
+                    />
+                    <XAxis
+                      dataKey="day"
+                      stroke="var(--color-on-surface-variant)"
+                      fontSize={12}
+                      tickLine={false}
+                      axisLine={false}
+                      interval="preserveStartEnd"
+                    />
+                    <YAxis
+                      stroke="var(--color-on-surface-variant)"
+                      fontSize={12}
+                      tickLine={false}
+                      axisLine={false}
+                      domain={[0, totals.budget]}
+                      tickFormatter={(v: number) => `${Math.round(v / 1000)}k`}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: "var(--color-surface-container-high)",
+                        borderColor: "var(--color-outline-variant)",
+                        borderRadius: "8px",
+                      }}
+                      itemStyle={{ color: "var(--color-on-surface)" }}
+                      formatter={(value, name) =>
+                        value === null || value === undefined
+                          ? null
+                          : [
+                              `${formatAmount(Number(value))} ${state.currency}`,
+                              name === "ideal" ? "Ideal remaining" : "Actual remaining",
+                            ]
+                      }
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="ideal"
+                      stroke="var(--color-outline)"
+                      strokeWidth={2}
+                      strokeDasharray="5 5"
+                      dot={false}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="remaining"
+                      stroke="var(--color-primary)"
+                      strokeWidth={3}
+                      dot={{ r: 4, fill: "var(--color-primary)" }}
+                      connectNulls={false}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </>
           )}
         </section>
 
