@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import { Navigation } from "@/components/Navigation";
 import { MilestoneConfetti } from "@/components/MilestoneConfetti";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { StoreProvider } from "@/lib/store";
 import { ThemeProvider } from "@/lib/theme";
 import { ToastProvider } from "@/components/Toast";
@@ -34,7 +35,6 @@ export const viewport: Viewport = {
   themeColor: "#0b1326",
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
   viewportFit: "cover",
 };
 
@@ -55,9 +55,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <ThemeProvider>
               <StoreProvider>
                 <ToastProvider>
-                  <Navigation />
-                  {children}
-                  <MilestoneConfetti />
+                  <ErrorBoundary>
+                    <Navigation />
+                    {children}
+                    <MilestoneConfetti />
+                  </ErrorBoundary>
                 </ToastProvider>
               </StoreProvider>
             </ThemeProvider>

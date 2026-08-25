@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { validateSchema, categorySchema } from "@/lib/validation";
 
 export const runtime = "nodejs";
 
@@ -36,15 +37,15 @@ export async function POST(req: Request) {
   try {
     const userId = await requireAuth();
     const body = await req.json();
-    const { name, color } = body;
 
-    if (!name) {
-      return NextResponse.json({ error: "Category name is required" }, { status: 400 });
+    const validation = validateSchema(categorySchema, body);
+    if (!validation.success) {
+      return NextResponse.json({ error: validation.error }, { status: 400 });
     }
 
     // Check if category already exists for this user
     const existing = await prisma.category.findFirst({
-      where: { userId, name },
+      where: { userId, name: validation.data.name },
     });
 
     if (existing) {
@@ -54,8 +55,8 @@ export async function POST(req: Request) {
     const category = await prisma.category.create({
       data: {
         userId,
-        name,
-        color: color || "#908fa0",
+        name: validation.data.name,
+        color: validation.data.color || "#908fa0",
         isDefault: false,
         order: 0,
       },

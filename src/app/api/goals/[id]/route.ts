@@ -1,26 +1,9 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { serializeGoal } from "@/lib/serializers";
 
 export const runtime = "nodejs";
-
-function serializeGoal(g: {
-  id: string;
-  userId: string;
-  title: string;
-  targetAmount: number;
-  currentAmount: number;
-  targetDate: Date | null;
-  createdAt: Date;
-  updatedAt: Date;
-}) {
-  return {
-    ...g,
-    targetAmount: Number(g.targetAmount),
-    currentAmount: Number(g.currentAmount),
-    targetDate: g.targetDate ? g.targetDate.toISOString() : undefined,
-  };
-}
 
 /**
  * PATCH /api/goals/[id]

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 
 export type ToastType = "success" | "error" | "info";
 
@@ -30,11 +30,20 @@ function Toast({ toast, onDismiss }: ToastProps) {
     }
   }, [exiting, toast.id, onDismiss]);
 
-  const icon = toast.type === "success" ? "✓" : toast.type === "error" ? "✕" : "ℹ";
+  const icons: Record<ToastType, string> = {
+    success: "check_circle",
+    error: "cancel",
+    info: "info",
+  };
 
   return (
-    <div className={`toast toast-${toast.type} ${exiting ? "toast-exit" : ""}`}>
-      <span style={{ fontSize: "16px" }}>{icon}</span>
+    <div
+      className={`toast toast-${toast.type} ${exiting ? "toast-exit" : ""}`}
+      role="alert"
+      aria-live="polite"
+      aria-atomic="true"
+    >
+      <span className="material-symbols-outlined text-[16px]">{icons[toast.type]}</span>
       <span>{toast.message}</span>
     </div>
   );

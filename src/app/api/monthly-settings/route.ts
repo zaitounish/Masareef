@@ -1,26 +1,10 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { validateSchema, monthlySettingsSchema } from "@/lib/validation";
+import { serializeSettings } from "@/lib/serializers";
 
 export const runtime = "nodejs";
-
-function serializeSettings(s: {
-  id: string;
-  userId: string;
-  month: string;
-  income: number;
-  budget: number;
-  sadqaGoal: number;
-  createdAt: Date;
-  updatedAt: Date;
-}) {
-  return {
-    ...s,
-    income: Number(s.income),
-    budget: Number(s.budget),
-    sadqaGoal: Number(s.sadqaGoal),
-  };
-}
 
 async function requireAuth(): Promise<string> {
   const session = await auth();
@@ -71,25 +55,25 @@ export async function POST(req: Request) {
   try {
     const userId = await requireAuth();
     const body = await req.json();
-    const { month, income, budget, sadqaGoal } = body;
 
-    if (!month || typeof income !== "number") {
-      return NextResponse.json({ error: "month and income are required" }, { status: 400 });
+    const validation = validateSchema(monthlySettingsSchema, body);
+    if (!validation.success) {
+      return NextResponse.json({ error: validation.error }, { status: 400 });
     }
 
     const settings = await prisma.monthlySettings.upsert({
-      where: { userId_month: { userId, month } },
+      where: { userId_month: { userId, month: validation.data.month } },
       update: {
-        income,
-        budget: budget ?? income,
-        sadqaGoal: sadqaGoal ?? 0,
+        income: validation.data.income,
+        budget: validation.data.budget ?? validation.data.income,
+        sadqaGoal: validation.data.sadqaGoal ?? 0,
       },
       create: {
         userId,
-        month,
-        income,
-        budget: budget ?? income,
-        sadqaGoal: sadqaGoal ?? 0,
+        month: validation.data.month,
+        income: validation.data.income,
+        budget: validation.data.budget ?? validation.data.income,
+        sadqaGoal: validation.data.sadqaGoal ?? 0,
       },
     });
 

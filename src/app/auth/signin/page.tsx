@@ -4,13 +4,44 @@ import { useState, useEffect } from "react";
 import { signIn } from "next-auth/react";
 import { getProviders } from "next-auth/react";
 
+const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+const RATE_LIMIT_MAX_REQUESTS = 5;
+
+function getRateLimitKey(): string {
+  return "signin-ratelimit";
+}
+
+function checkRateLimit(): { allowed: boolean; remaining: number; resetAt: number } {
+  const key = getRateLimitKey();
+  const now = Date.now();
+  const stored = localStorage.getItem(key);
+
+  if (!stored) {
+    const resetAt = now + RATE_LIMIT_WINDOW_MS;
+    localStorage.setItem(key, JSON.stringify({ count: 1, resetAt }));
+    return { allowed: true, remaining: RATE_LIMIT_MAX_REQUESTS - 1, resetAt };
+  }
+
+  const { count, resetAt } = JSON.parse(stored);
+  if (now > resetAt) {
+    localStorage.setItem(key, JSON.stringify({ count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS }));
+    return { allowed: true, remaining: RATE_LIMIT_MAX_REQUESTS - 1, resetAt: now + RATE_LIMIT_WINDOW_MS };
+  }
+
+  if (count >= RATE_LIMIT_MAX_REQUESTS) {
+    return { allowed: false, remaining: 0, resetAt };
+  }
+
+  localStorage.setItem(key, JSON.stringify({ count: count + 1, resetAt }));
+  return { allowed: true, remaining: RATE_LIMIT_MAX_REQUESTS - count - 1, resetAt };
+}
+
 export default function SignInPage() {
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [isDev, setIsDev] = useState(false);
   const [providersLoaded, setProvidersLoaded] = useState(false);
-  // Hoisted to component scope so handleSubmit can call setSuccess
   const [success, setSuccess] = useState(false);
 
   useEffect(() => {
@@ -22,6 +53,14 @@ export default function SignInPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    const rateLimit = checkRateLimit();
+    if (!rateLimit.allowed) {
+      const waitMinutes = Math.ceil((rateLimit.resetAt - Date.now()) / 60000);
+      setError(`Too many attempts. Please wait ${waitMinutes} minute(s) before trying again.`);
+      return;
+    }
+
     setLoading(true);
     setError("");
 

@@ -1,27 +1,9 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { serializeTransaction } from "@/lib/serializers";
 
 export const runtime = "nodejs";
-
-function serializeTransaction(t: {
-  id: string;
-  userId: string;
-  date: Date;
-  amount: number;
-  description: string;
-  category: string;
-  createdAt: Date;
-  updatedAt: Date;
-}) {
-  return {
-    ...t,
-    amount: Number(t.amount),
-    date: t.date.toISOString(),
-    createdAt: t.createdAt.toISOString(),
-    updatedAt: t.updatedAt.toISOString(),
-  };
-}
 
 /**
  * PATCH /api/transactions/[id]

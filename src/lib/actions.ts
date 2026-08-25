@@ -2,72 +2,7 @@
 
 import { auth } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import type { Category } from "./types";
-
-function serializeTransaction(t: {
-  id: string;
-  userId: string;
-  date: Date;
-  amount: number;
-  description: string;
-  category: string;
-  createdAt: Date;
-  updatedAt: Date;
-}): {
-  id: string;
-  userId: string;
-  date: string;
-  amount: number;
-  description: string;
-  category: Category;
-  createdAt: string;
-  updatedAt: string;
-} {
-  return {
-    ...t,
-    amount: Number(t.amount),
-    date: t.date.toISOString(),
-    createdAt: t.createdAt.toISOString(),
-    updatedAt: t.updatedAt.toISOString(),
-    category: t.category as Category,
-  };
-}
-
-function serializeSettings(s: {
-  id: string;
-  userId: string;
-  month: string;
-  income: number;
-  budget: number;
-  sadqaGoal: number;
-  createdAt: Date;
-  updatedAt: Date;
-}) {
-  return {
-    ...s,
-    income: Number(s.income),
-    budget: Number(s.budget),
-    sadqaGoal: Number(s.sadqaGoal),
-  };
-}
-
-function serializeGoal(g: {
-  id: string;
-  userId: string;
-  title: string;
-  targetAmount: number;
-  currentAmount: number;
-  targetDate: Date | null;
-  createdAt: Date;
-  updatedAt: Date;
-}) {
-  return {
-    ...g,
-    targetAmount: Number(g.targetAmount),
-    currentAmount: Number(g.currentAmount),
-    targetDate: g.targetDate ? g.targetDate.toISOString() : undefined,
-  };
-}
+import { serializeTransaction, serializeSettings, serializeGoal } from "./serializers";
 
 async function getUserId(): Promise<string> {
   const session = await auth();

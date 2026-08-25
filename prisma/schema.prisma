@@ -95,6 +95,7 @@ model Category {
 
   @@unique([userId, name])
   @@index([userId])
+  @@index([userId, isDefault])
 }
 
 model MonthlySettings {
@@ -111,6 +112,7 @@ model MonthlySettings {
 
   @@unique([userId, month])
   @@index([userId, month])
+  @@index([userId])
 }
 
 model Goal {

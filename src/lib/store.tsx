@@ -722,3 +722,116 @@ export function useDailyTrends(month: string) {
     return points;
   }, [state.transactions, month]);
 }
+
+export interface DashboardData {
+  totals: MonthTotals;
+  breakdown: { category: Category; total: number; percent: number }[];
+  pacing: PacingData;
+  trends: { day: string; spent: number }[];
+}
+
+export function useDashboardData(month: string): DashboardData {
+  const { state } = useStore();
+  return useMemo(() => {
+    const settings = state.monthlySettings[month] ?? emptyMonthlySettings();
+    const budget = settings.budget || settings.income;
+    const daysInMonth = new Date(
+      Number(month.slice(0, 4)),
+      Number(month.slice(5, 7)),
+      0
+    ).getDate();
+    const nowKey = currentMonthKey();
+    const isPast = month < nowKey;
+    const isFuture = month > nowKey;
+    const today = new Date().getDate();
+    const daysElapsed = isPast ? daysInMonth : isFuture ? 0 : today;
+
+    // Single pass through transactions for the month
+    const monthTxs: Transaction[] = [];
+    const dailySpend = new Map<number, number>();
+    const byDay = new Map<string, number>();
+    const perCategory = new Map<Category, number>();
+
+    for (const tx of state.transactions) {
+      if (monthKey(tx.date) !== month) continue;
+      monthTxs.push(tx);
+
+      // For category breakdown
+      perCategory.set(tx.category, (perCategory.get(tx.category) ?? 0) + tx.amount);
+
+      // For pacing & trends
+      const day = Math.min(daysInMonth, Math.max(1, Number(tx.date.slice(8, 10))));
+      dailySpend.set(day, (dailySpend.get(day) ?? 0) + tx.amount);
+      const d = tx.date.slice(8, 10);
+      byDay.set(d, (byDay.get(d) ?? 0) + tx.amount);
+    }
+
+    const spent = monthTxs.reduce((sum, t) => sum + t.amount, 0);
+    const totalByCategory = Array.from(perCategory.entries()).reduce((s, [, v]) => s + v, 0);
+    const breakdown = Array.from(perCategory.entries())
+      .map(([category, value]) => ({
+        category,
+        total: value,
+        percent: totalByCategory > 0 ? Math.round((value / totalByCategory) * 100) : 0,
+      }))
+      .sort((a, b) => b.total - a.total);
+
+    // Cumulative spend for pacing
+    const cumByDay: number[] = new Array(daysInMonth + 1).fill(0);
+    for (let day = 1; day <= daysInMonth; day++) {
+      cumByDay[day] = cumByDay[day - 1] + (dailySpend.get(day) ?? 0);
+    }
+    const spentSoFar = cumByDay[daysElapsed];
+
+    const pacingPoints: PacingPoint[] = [];
+    for (let day = 1; day <= daysInMonth; day++) {
+      const ideal = Math.max(0, Math.round(budget * (1 - day / daysInMonth)));
+      pacingPoints.push({
+        day: String(day),
+        ideal,
+        remaining:
+          day <= daysElapsed
+            ? Math.max(0, Math.round(budget - cumByDay[day]))
+            : null,
+      });
+    }
+
+    let pacing: PacingData = {
+      points: pacingPoints,
+      budget,
+      spentSoFar,
+      daysElapsed,
+      daysInMonth,
+      paceDelta: null,
+      safeDailySpend: null,
+    };
+    if (!isFuture && daysElapsed > 0) {
+      const idealSpentSoFar = (budget / daysInMonth) * daysElapsed;
+      const daysLeft = isPast ? 0 : daysInMonth - today + 1;
+      pacing = {
+        ...pacing,
+        paceDelta: Math.round(idealSpentSoFar - spentSoFar),
+        safeDailySpend: daysLeft > 0 ? Math.round(Math.max(0, budget - spentSoFar) / daysLeft) : null,
+      };
+    }
+
+    const trends = [];
+    for (let day = 1; day <= daysInMonth; day++) {
+      const key = String(day).padStart(2, "0");
+      trends.push({ day: String(day), spent: byDay.get(key) ?? 0 });
+    }
+
+    return {
+      totals: {
+        income: settings.income,
+        budget: budget,
+        sadqaGoal: settings.sadqaGoal,
+        spent,
+        remaining: budget - spent,
+      },
+      breakdown,
+      pacing,
+      trends,
+    };
+  }, [state.transactions, state.monthlySettings, month]);
+}

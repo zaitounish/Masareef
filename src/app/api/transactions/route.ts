@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { validateSchema, transactionSchema } from "@/lib/validation";
 
 export const runtime = "nodejs";
 
@@ -66,19 +67,19 @@ export async function POST(req: Request) {
   try {
     const userId = await requireAuth();
     const body = await req.json();
-    const { date, amount, description, category } = body;
 
-    if (!date || typeof amount !== "number" || !description || !category) {
-      return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
+    const validation = validateSchema(transactionSchema, body);
+    if (!validation.success) {
+      return NextResponse.json({ error: validation.error }, { status: 400 });
     }
 
     const transaction = await prisma.transaction.create({
       data: {
         userId,
-        date: new Date(date),
-        amount,
-        description,
-        category,
+        date: new Date(validation.data.date),
+        amount: validation.data.amount,
+        description: validation.data.description,
+        category: validation.data.category,
       },
     });
 

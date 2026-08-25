@@ -3,7 +3,9 @@ import { resolveUserKeys } from "@/lib/api-keys";
 
 export const runtime = "nodejs";
 
-const GEMINI_MODEL = "gemini-2.5-flash";
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const MAX_FILE_SIZE = 25 * 1024 * 1024; // 25MB
+const ALLOWED_MIME_TYPES = ["audio/webm", "audio/mp4", "audio/mpeg", "audio/wav", "audio/ogg"];
 
 type TranscribeResult = { ok: true; text: string } | { ok: false; error: string };
 
@@ -64,6 +66,14 @@ export async function POST(req: Request) {
 
     if (!(file instanceof Blob) || file.size === 0) {
       return NextResponse.json({ error: "Missing audio file" }, { status: 400 });
+    }
+
+    if (file.size > MAX_FILE_SIZE) {
+      return NextResponse.json({ error: `File too large. Maximum size is ${MAX_FILE_SIZE / (1024 * 1024)}MB` }, { status: 400 });
+    }
+
+    if (!ALLOWED_MIME_TYPES.includes(file.type)) {
+      return NextResponse.json({ error: `Unsupported audio format. Allowed: ${ALLOWED_MIME_TYPES.join(", ")}` }, { status: 400 });
     }
 
     const { groqKey, geminiKey } = await resolveUserKeys();

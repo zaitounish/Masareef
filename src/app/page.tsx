@@ -14,10 +14,7 @@ import {
   Bar,
 } from "recharts";
 import {
-  useCategoryBreakdown,
-  useDailyTrends,
-  useMonthTotals,
-  usePacingData,
+  useDashboardData,
   useStore,
 } from "@/lib/store";
 import {
@@ -33,10 +30,7 @@ export default function Dashboard() {
   const { state } = useStore();
   const [selectedMonth, setSelectedMonth] = useState(() => monthKey(new Date()));
 
-  const totals = useMonthTotals(selectedMonth);
-  const breakdown = useCategoryBreakdown(selectedMonth);
-  const pacing = usePacingData(selectedMonth);
-  const trends = useDailyTrends(selectedMonth);
+  const { totals, breakdown, pacing, trends } = useDashboardData(selectedMonth);
 
   const hasSpending = totals.spent > 0;
   const donutTotal = breakdown.reduce((s, b) => s + b.total, 0);

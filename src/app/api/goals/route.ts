@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { validateSchema, goalSchema } from "@/lib/validation";
 
 export const runtime = "nodejs";
 
@@ -61,19 +62,19 @@ export async function POST(req: Request) {
   try {
     const userId = await requireAuth();
     const body = await req.json();
-    const { title, targetAmount, targetDate } = body;
 
-    if (!title || typeof targetAmount !== "number") {
-      return NextResponse.json({ error: "title and targetAmount are required" }, { status: 400 });
+    const validation = validateSchema(goalSchema, body);
+    if (!validation.success) {
+      return NextResponse.json({ error: validation.error }, { status: 400 });
     }
 
     const goal = await prisma.goal.create({
       data: {
         userId,
-        title,
-        targetAmount,
+        title: validation.data.title,
+        targetAmount: validation.data.targetAmount,
         currentAmount: 0,
-        ...(targetDate && { targetDate: new Date(targetDate) }),
+        ...(validation.data.targetDate && { targetDate: new Date(validation.data.targetDate) }),
       },
     });
 

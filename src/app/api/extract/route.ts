@@ -4,8 +4,8 @@ import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
 
-const GROQ_MODEL = "openai/gpt-oss-120b";
-const GEMINI_MODEL = "gemini-2.5-flash";
+const GROQ_MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
 const SUPPORTED_LANGUAGES = ["en", "ar", "sq"];
 
