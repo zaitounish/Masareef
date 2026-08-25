@@ -342,6 +342,15 @@ export async function updateCurrency(currency: string) {
   return { success: true };
 }
 
+export async function updateUserDisplayName(name: string) {
+  const userId = await getUserId();
+  await prisma.user.update({
+    where: { id: userId },
+    data: { name },
+  });
+  return { success: true };
+}
+
 // ============================
 // Categories
 // ============================

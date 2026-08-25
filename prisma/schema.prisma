@@ -26,6 +26,7 @@ model User {
   transactions    Transaction[]
   monthlySettings MonthlySettings[]
   goals           Goal[]
+  categories      Category[]
   groqKey         String?
   geminiKey       String?
   currency        String            @default("EGP")
@@ -84,6 +85,7 @@ model Transaction {
 model Category {
   id        String   @id @default(cuid())
   userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   name      String
   color     String   @default("#908fa0")
   order     Int      @default(0)

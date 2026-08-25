@@ -20,10 +20,14 @@ function createPrismaClient() {
       process.env.NODE_ENV === "production"
         ? { rejectUnauthorized: false }
         : false,
-    // Keep pool size small for serverless: pgBouncer handles pooling upstream
-    max: 2,
-    idleTimeoutMillis: 10_000,
-    connectionTimeoutMillis: 5_000,
+    // Larger pool for serverless cold starts - DIRECT_URL bypasses pgBouncer
+    // so we need our own pool. 10 connections handles burst traffic.
+    max: 10,
+    // Longer idle timeout prevents connection churn on cold starts
+    idleTimeoutMillis: 60_000,
+    connectionTimeoutMillis: 10_000,
+    // Allow exit on idle to prevent hanging processes
+    allowExitOnIdle: true,
   });
 
   const adapter = new PrismaPg(pool);

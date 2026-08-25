@@ -194,6 +194,14 @@ body {
   scrollbar-width: none;
 }
 
+/* Safe area insets for mobile */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0);
+}
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0);
+}
+
 /* Custom animations for the listening state */
 @keyframes subtle-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }

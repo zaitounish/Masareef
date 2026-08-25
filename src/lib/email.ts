@@ -18,7 +18,11 @@ export async function sendVerificationRequest(params: SendVerificationRequestPar
   const { host } = new URL(url);
 
   // Type assertion to bypass NextAuth's generic string|object type
-  const server = provider.server as Record<string, any>;
+  const server = provider.server as {
+    host: string;
+    port: number;
+    auth?: { user: string; pass: string };
+  };
 
   console.log("[sendVerificationRequest] Sending magic link to:", identifier);
   console.log("[sendVerificationRequest] Server config:", {

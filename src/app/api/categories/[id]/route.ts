@@ -4,10 +4,10 @@ import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
 
-async function requireAuth() {
+async function requireAuth(): Promise<string> {
   const session = await auth();
   if (!session?.user?.id) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    throw new Error("Unauthorized");
   }
   return session.user.id;
 }
@@ -54,6 +54,9 @@ export async function PATCH(
 
     return NextResponse.json(updated);
   } catch (err) {
+    if (err instanceof Error && err.message === "Unauthorized") {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     console.error("Failed to update category:", err);
     return NextResponse.json(
       { error: "Failed to update category" },
@@ -97,6 +100,9 @@ export async function DELETE(
 
     return NextResponse.json({ success: true });
   } catch (err) {
+    if (err instanceof Error && err.message === "Unauthorized") {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     console.error("Failed to delete category:", err);
     return NextResponse.json(
       { error: "Failed to delete category" },

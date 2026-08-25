@@ -22,31 +22,44 @@ function serializeSettings(s: {
   };
 }
 
+async function requireAuth(): Promise<string> {
+  const session = await auth();
+  if (!session?.user?.id) {
+    throw new Error("Unauthorized");
+  }
+  return session.user.id;
+}
+
 /**
  * GET /api/monthly-settings
  * Returns all monthly settings for the authenticated user, or a specific month.
  * Query params: month (YYYY-MM)
  */
 export async function GET(req: Request) {
-  const session = await auth();
-  const userId = session?.user?.id;
-  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  try {
+    const userId = await requireAuth();
+    const { searchParams } = new URL(req.url);
+    const month = searchParams.get("month");
 
-  const { searchParams } = new URL(req.url);
-  const month = searchParams.get("month");
+    if (month) {
+      const settings = await prisma.monthlySettings.findUnique({
+        where: { userId_month: { userId, month } },
+      });
+      return NextResponse.json(settings ? serializeSettings(settings) : null);
+    }
 
-  if (month) {
-    const settings = await prisma.monthlySettings.findUnique({
-      where: { userId_month: { userId, month } },
+    const all = await prisma.monthlySettings.findMany({
+      where: { userId },
+      orderBy: { month: "desc" },
     });
-    return NextResponse.json(settings ? serializeSettings(settings) : null);
+    return NextResponse.json({ settings: all.map(serializeSettings) });
+  } catch (err) {
+    if (err instanceof Error && err.message === "Unauthorized") {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    console.error("Failed to fetch monthly settings:", err);
+    return NextResponse.json({ error: "Failed to fetch monthly settings" }, { status: 500 });
   }
-
-  const all = await prisma.monthlySettings.findMany({
-    where: { userId },
-    orderBy: { month: "desc" },
-  });
-  return NextResponse.json({ settings: all.map(serializeSettings) });
 }
 
 /**
@@ -55,11 +68,8 @@ export async function GET(req: Request) {
  * Body: { month, income, budget, sadqaGoal }
  */
 export async function POST(req: Request) {
-  const session = await auth();
-  const userId = session?.user?.id;
-  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
   try {
+    const userId = await requireAuth();
     const body = await req.json();
     const { month, income, budget, sadqaGoal } = body;
 
@@ -85,6 +95,9 @@ export async function POST(req: Request) {
 
     return NextResponse.json(serializeSettings(settings));
   } catch (err) {
+    if (err instanceof Error && err.message === "Unauthorized") {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     console.error("upsert monthly settings error:", err);
     return NextResponse.json({ error: "Failed to save monthly settings" }, { status: 500 });
   }

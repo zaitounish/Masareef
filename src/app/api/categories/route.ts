@@ -4,15 +4,15 @@ import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
 
-async function requireAuth() {
+async function requireAuth(): Promise<string> {
   const session = await auth();
   if (!session?.user?.id) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    throw new Error("Unauthorized");
   }
   return session.user.id;
 }
 
-export async function GET(req: Request) {
+export async function GET() {
   try {
     const userId = await requireAuth();
     const categories = await prisma.category.findMany({
@@ -22,6 +22,9 @@ export async function GET(req: Request) {
     return NextResponse.json(categories);
   } catch (err) {
     console.error("Failed to fetch categories:", err);
+    if (err instanceof Error && err.message === "Unauthorized") {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     return NextResponse.json(
       { error: "Failed to fetch categories" },
       { status: 500 }
@@ -61,6 +64,9 @@ export async function POST(req: Request) {
     return NextResponse.json(category);
   } catch (err) {
     console.error("Failed to create category:", err);
+    if (err instanceof Error && err.message === "Unauthorized") {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     return NextResponse.json(
       { error: "Failed to create category" },
       { status: 500 }

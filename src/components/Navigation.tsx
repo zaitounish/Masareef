@@ -2,13 +2,16 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useSession, signIn, signOut } from "next-auth/react";
+import { useSession, signIn } from "next-auth/react";
 import { useTheme } from "@/lib/theme";
+import { useState } from "react";
+import { ProfileModal } from "./ProfileModal";
 
 export function Navigation() {
   const pathname = usePathname();
   const { theme, toggleTheme } = useTheme();
   const { data: session, status } = useSession();
+  const [showProfile, setShowProfile] = useState(false);
 
   const navItems = [
     { href: "/", label: "Dashboard", icon: "dashboard" },
@@ -24,9 +27,9 @@ export function Navigation() {
         <div className="flex items-center gap-2">
           {status === "authenticated" ? (
             <button
-              onClick={() => void signOut({ callbackUrl: "/" })}
+              onClick={() => setShowProfile(true)}
               className="w-8 h-8 rounded-full overflow-hidden border border-outline-variant/30 bg-surface-variant flex-shrink-0 flex items-center justify-center hover:opacity-80 transition-opacity"
-              title="Sign out"
+              title="Profile"
             >
               {session.user?.image ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -61,6 +64,8 @@ export function Navigation() {
           <span className="material-symbols-outlined">account_balance_wallet</span>
         </button>
       </header>
+
+      <ProfileModal isOpen={showProfile} onClose={() => setShowProfile(false)} />
 
       {/* Desktop Sidebar Navigation - Hidden on Mobile */}
       <aside className="hidden md:fixed md:left-0 md:top-16 md:h-[calc(100dvh-4rem)] md:w-64 md:bg-surface/60 md:backdrop-blur-xl md:border-r md:border-outline-variant/30 md:z-40 md:flex md:flex-col md:px-4 md:py-6 md:gap-2">

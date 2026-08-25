@@ -22,21 +22,34 @@ function serializeGoal(g: {
   };
 }
 
+async function requireAuth(): Promise<string> {
+  const session = await auth();
+  if (!session?.user?.id) {
+    throw new Error("Unauthorized");
+  }
+  return session.user.id;
+}
+
 /**
  * GET /api/goals
  * Returns all savings goals for the authenticated user.
  */
-export async function GET(req: Request) {
-  const session = await auth();
-  const userId = session?.user?.id;
-  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+export async function GET() {
+  try {
+    const userId = await requireAuth();
+    const goals = await prisma.goal.findMany({
+      where: { userId },
+      orderBy: { createdAt: "desc" },
+    });
 
-  const goals = await prisma.goal.findMany({
-    where: { userId },
-    orderBy: { createdAt: "desc" },
-  });
-
-  return NextResponse.json({ goals: goals.map(serializeGoal) });
+    return NextResponse.json({ goals: goals.map(serializeGoal) });
+  } catch (err) {
+    if (err instanceof Error && err.message === "Unauthorized") {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    console.error("Failed to fetch goals:", err);
+    return NextResponse.json({ error: "Failed to fetch goals" }, { status: 500 });
+  }
 }
 
 /**
@@ -45,11 +58,8 @@ export async function GET(req: Request) {
  * Body: { title, targetAmount, targetDate? }
  */
 export async function POST(req: Request) {
-  const session = await auth();
-  const userId = session?.user?.id;
-  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
   try {
+    const userId = await requireAuth();
     const body = await req.json();
     const { title, targetAmount, targetDate } = body;
 
@@ -69,6 +79,9 @@ export async function POST(req: Request) {
 
     return NextResponse.json(serializeGoal(goal));
   } catch (err) {
+    if (err instanceof Error && err.message === "Unauthorized") {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     console.error("create goal error:", err);
     return NextResponse.json({ error: "Failed to create goal" }, { status: 500 });
   }

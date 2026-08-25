@@ -39,6 +39,7 @@ import {
   getCategories,
   getCurrency,
   updateCurrency,
+  updateUserDisplayName,
 } from "./actions";
 
 const STORAGE_KEY = "masareef-store-v1";
@@ -186,6 +187,7 @@ export interface StoreApi {
   setGeminiKey: (key: string) => Promise<void>;
   setCurrency: (currency: string) => Promise<void>;
   setCategories: (categories: Category[]) => void;
+  updateUserDisplayName: (name: string) => Promise<void>;
 }
 
 const StoreContext = createContext<StoreApi | null>(null);
@@ -498,6 +500,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (result === null) dispatch({ type: "SET_GEMINI_KEY", key: prev });
   }, []);
 
+  const updateUserDisplayNameVal = useCallback(async (name: string) => {
+    const result = await runWithRetry(() => updateUserDisplayName(name), "Failed to save display name");
+    if (result === null) return;
+  }, []);
+
   const setCategories = useCallback(async (categories: Category[]) => {
     dispatch({ type: "SET_CATEGORIES", categories });
   }, []);
@@ -517,8 +524,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setGeminiKey: setGeminiKeyVal,
       setCurrency: setCurrencyVal,
       setCategories,
+      updateUserDisplayName: updateUserDisplayNameVal,
     }),
-    [state, loaded, addTransaction, updateTransactionById, deleteTransactionById, setMonthlySettingsForMonth, addGoalGoal, updateGoalById, deleteGoalById, setGroqKeyVal, setCurrencyVal, setGeminiKeyVal, setCategories]
+    [state, loaded, addTransaction, updateTransactionById, deleteTransactionById, setMonthlySettingsForMonth, addGoalGoal, updateGoalById, deleteGoalById, setGroqKeyVal, setCurrencyVal, setGeminiKeyVal, setCategories, updateUserDisplayNameVal]
   );
 
   return <StoreContext.Provider value={api}>{children}</StoreContext.Provider>;

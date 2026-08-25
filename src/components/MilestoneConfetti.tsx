@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState } from "react";
 import { useStore } from "@/lib/store";
 
 const MILESTONES = [50, 75, 100] as const;
@@ -49,6 +49,11 @@ export function MilestoneConfetti() {
   const { state } = useStore();
   const [celebrated, setCelebrated] = useState<Record<string, number[]>>({});
   const [bursting, setBursting] = useState(false);
+  const celebratedRef = React.useRef(celebrated);
+
+  React.useEffect(() => {
+    celebratedRef.current = celebrated;
+  }, [celebrated]);
 
   // Detect fresh milestones in a useEffect so we never call setState during render.
   useEffect(() => {
@@ -56,7 +61,7 @@ export function MilestoneConfetti() {
     const fresh = state.goals.flatMap((goal) => {
       if (!goal.targetAmount || goal.targetAmount <= 0) return [];
       const percent = (goal.currentAmount / goal.targetAmount) * 100;
-      const seen = celebrated[goal.id] ?? [];
+      const seen = celebratedRef.current[goal.id] ?? [];
       return MILESTONES.filter((m) => percent >= m && !seen.includes(m)).map(
         (m) => ({ id: goal.id, milestone: m })
       );
@@ -73,7 +78,7 @@ export function MilestoneConfetti() {
       return next;
     });
     setBursting(true);
-  }, [state.goals, celebrated, bursting]);
+  }, [state.goals, bursting]);
 
   useEffect(() => {
     if (!bursting) return;

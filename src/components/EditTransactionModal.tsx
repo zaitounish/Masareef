@@ -63,9 +63,10 @@ export function EditTransactionModal({ transaction, onClose }: EditTransactionMo
         role="dialog"
         aria-modal="true"
         aria-label="Edit transaction"
-        className="fixed inset-x-4 bottom-0 top-auto z-50 max-w-md mx-auto rounded-t-2xl -translate-y-0 max-sm:rounded-t-2xl sm:top-1/2 sm:-translate-y-1/2 sm:bottom-auto sm:rounded-2xl"
+        className="fixed inset-x-4 bottom-0 top-auto z-50 max-w-md mx-auto rounded-t-2xl -translate-y-0 max-sm:rounded-t-2xl sm:top-1/2 sm:-translate-y-1/2 sm:bottom-auto sm:rounded-2xl sm:max-h-[90vh] sm:overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
       >
-        <div className="pb-6 pt-4 flex items-center justify-between border-b border-outline-variant">
+        <div className="pb-6 pt-4 flex items-center justify-between border-b border-outline-variant px-lg sm:pb-4 sm:pt-4">
           <h3 className="font-title-md text-title-md text-on-surface">Edit Transaction</h3>
           <button
             onClick={onClose}
@@ -76,7 +77,7 @@ export function EditTransactionModal({ transaction, onClose }: EditTransactionMo
           </button>
         </div>
 
-        <div className="glass-card rounded-t-2xl p-lg flex flex-col gap-5">
+        <div className="glass-card rounded-t-2xl p-lg flex flex-col gap-5 pb-safe">
           <div className="flex flex-col gap-4">
             <div>
               <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
@@ -112,8 +113,8 @@ export function EditTransactionModal({ transaction, onClose }: EditTransactionMo
                 </label>
                 <input
                   type="date"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
+                  value={date.split('T')[0]}
+                  onChange={(e) => setDate(new Date(e.target.value).toISOString())}
                   className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-3 py-3 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
                 />
               </div>

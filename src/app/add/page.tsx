@@ -98,7 +98,7 @@ export default function AddExpensePage() {
         Category: (state.categories.includes(extractData.Category)
           ? extractData.Category
           : "Not Settled") as Category,
-        Date: new Date().toISOString().slice(0, 10),
+        Date: new Date().toISOString(),
       });
       setProcessingStep(null);
     } catch (err) {
@@ -362,9 +362,9 @@ export default function AddExpensePage() {
               </label>
               <input
                 type="date"
-                value={expenseData.Date}
+                value={expenseData.Date.split('T')[0]}
                 onChange={(e) =>
-                  setExpenseData({ ...expenseData, Date: e.target.value })
+                  setExpenseData({ ...expenseData, Date: new Date(e.target.value).toISOString() })
                 }
                 className="w-full bg-surface border border-outline-variant rounded-lg px-4 py-3 font-body-sm text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
               />
@@ -406,7 +406,7 @@ function ManualForm({
   const [category, setCategory] = useState<Category>(
     (state.categories.length > 0 ? state.categories[0] : DEFAULT_CATEGORIES[0]) as Category
   );
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => new Date().toISOString());
 
   const submit = () => {
     const value = Number(amount);
@@ -475,8 +475,8 @@ function ManualForm({
         </label>
         <input
           type="date"
-          value={date}
-          onChange={(e) => setDate(e.target.value)}
+          value={date.split('T')[0]}
+          onChange={(e) => setDate(new Date(e.target.value).toISOString())}
           className="w-full bg-surface border border-outline-variant rounded-lg px-4 py-3 font-body-sm text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
         />
       </div>

@@ -1,9 +1,13 @@
-import NextAuth, { type SessionStrategy } from "next-auth";
+import NextAuth, { type SessionStrategy, type User, type Session } from "next-auth";
+import type { JWT } from "next-auth/jwt";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import EmailProvider from "next-auth/providers/email";
 import CredentialsProvider from "next-auth/providers/credentials";
 import { sendVerificationRequest } from "@/lib/email";
 import { prisma } from "@/lib/prisma";
+import { DEFAULT_CATEGORIES } from "@/lib/types";
+
+type ExtendedUser = User & { currency?: string };
 
 // Wrap in a getter so EMAIL_SERVER_* env vars are read at request time,
 // not at module-parse (build) time. This prevents undefined values from
@@ -26,10 +30,20 @@ export function getAuthOptions() {
               async authorize(credentials) {
                 if (!credentials?.email) return null;
                 const email = credentials.email as string;
-                let user = await (prisma as any).user.findUnique({ where: { email } });
+                let user = await prisma.user.findUnique({ where: { email } });
                 if (!user) {
-                  user = await (prisma as any).user.create({
-                    data: { email, name: email.split("@")[0] },
+                  user = await prisma.user.create({
+                    data: {
+                      email,
+                      name: email.split("@")[0],
+                      categories: {
+                        create: DEFAULT_CATEGORIES.map((name, index) => ({
+                          name,
+                          isDefault: true,
+                          order: index,
+                        })),
+                      },
+                    },
                   });
                 }
                 return { id: user.id, email: user.email, name: user.name, currency: user.currency };
@@ -62,17 +76,17 @@ export function getAuthOptions() {
       error: "/auth/error",
     },
     callbacks: {
-      async jwt({ token, user }: { token: any; user?: any }) {
+      async jwt({ token, user }: { token: JWT; user?: ExtendedUser }): Promise<JWT> {
         if (user) {
           token.id = user.id;
-          token.currency = (user as any).currency;
+          token.currency = user.currency ?? "EGP";
         }
         return token;
       },
-      async session({ session, token }: { session: any; token: any }) {
+      async session({ session, token }: { session: Session; token: JWT }): Promise<Session> {
         if (session.user && token) {
-          session.user.id = token.id;
-          session.user.currency = token.currency;
+          session.user.id = token.id as string;
+          session.user.currency = token.currency as string;
         }
         return session;
       },

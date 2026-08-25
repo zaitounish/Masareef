@@ -7,7 +7,7 @@ export async function resolveUserKeys(): Promise<{
   geminiKey: string;
 }> {
   const session = await auth();
-  const userId = session?.user?.id ?? null;
+  const userId: string | null = session?.user?.id ?? null;
   if (!userId) return { userId: null, groqKey: "", geminiKey: "" };
   const user = await prisma.user.findUnique({
     where: { id: userId },
