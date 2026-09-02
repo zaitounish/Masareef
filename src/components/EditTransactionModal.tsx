@@ -50,10 +50,10 @@ export function EditTransactionModal({ transaction, onClose }: EditTransactionMo
   };
 
   return (
-    <>
+    <div className="fixed inset-0 z-50 flex flex-col justify-end sm:justify-center items-center">
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50"
+        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -63,10 +63,10 @@ export function EditTransactionModal({ transaction, onClose }: EditTransactionMo
         role="dialog"
         aria-modal="true"
         aria-label="Edit transaction"
-        className="fixed inset-x-4 bottom-0 top-auto z-50 max-w-md mx-auto rounded-t-2xl -translate-y-0 max-sm:rounded-t-2xl sm:top-1/2 sm:-translate-y-1/2 sm:bottom-auto sm:rounded-2xl sm:max-h-[90vh] sm:overflow-y-auto bg-surface"
+        className="relative w-full sm:w-[400px] max-h-[90vh] bg-surface rounded-t-2xl sm:rounded-2xl flex flex-col shadow-2xl border border-outline-variant/20 animate-in fade-in slide-in-from-bottom-4 duration-300"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="pb-6 pt-4 flex items-center justify-between border-b border-outline-variant px-lg sm:pb-4 sm:pt-4">
+        <div className="flex items-center justify-between border-b border-outline-variant px-lg py-4 bg-surface flex-shrink-0 sm:px-lg sm:py-4">
           <h3 className="font-title-md text-title-md text-on-surface">Edit Transaction</h3>
           <button
             onClick={onClose}
@@ -77,94 +77,96 @@ export function EditTransactionModal({ transaction, onClose }: EditTransactionMo
           </button>
         </div>
 
-        <div className="glass-card rounded-t-2xl p-lg flex flex-col gap-5 pb-safe">
-          <div className="flex flex-col gap-4">
-            <div>
-              <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                AMOUNT ({state.currency})
-              </label>
-              <input
-                type="number"
-                min={1}
-                step="0.01"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-              />
-            </div>
-
-            <div>
-              <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                DESCRIPTION
-              </label>
-              <input
-                type="text"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="What was this for?"
-                className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-              />
-            </div>
-
-            <div className="flex gap-4">
-              <div className="flex-1">
+        <div className="flex-1 overflow-y-auto p-lg pb-safe">
+          <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-4">
+              <div>
                 <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                  DATE
+                  AMOUNT ({state.currency})
                 </label>
                 <input
-                  type="date"
-                  value={date.split('T')[0]}
-                  onChange={(e) => setDate(new Date(e.target.value + 'T12:00:00').toISOString())}
-                  className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-3 py-3 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                  type="number"
+                  min={1}
+                  step="0.01"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
                 />
               </div>
 
-              <div className="flex-1">
+              <div>
                 <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                  CATEGORY
+                  DESCRIPTION
                 </label>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value as Category)}
-                  className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-3 py-3 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-                >
-                  {(state.categories.length > 0
-                    ? state.categories
-                    : DEFAULT_CATEGORIES
-                  ).map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
+                <input
+                  type="text"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="What was this for?"
+                  className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                />
               </div>
-            </div>
 
-            <div className="flex gap-2">
-              <button
-                onClick={handleDelete}
-                className="px-4 py-3 rounded-xl bg-error/10 text-error font-label-caps text-label-caps hover:bg-error/20 transition-all border border-error/20"
-              >
-                Delete
-              </button>
-              <div className="flex-1" />
-              <button
-                onClick={onClose}
-                className="px-4 py-3 rounded-xl border border-outline-variant text-on-surface font-label-caps text-label-caps hover:bg-surface-container-high transition-all"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleSave}
-                disabled={saving || !Number(amount) || !description.trim()}
-                className="px-6 py-3 rounded-xl bg-primary text-on-primary font-label-caps text-label-caps hover:brightness-110 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                {saving ? "Saving…" : "Save"}
-              </button>
+              <div className="flex gap-4">
+                <div className="flex-1">
+                  <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+                    DATE
+                  </label>
+                  <input
+                    type="date"
+                    value={date.split('T')[0]}
+                    onChange={(e) => setDate(new Date(e.target.value + 'T12:00:00').toISOString())}
+                    className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-3 py-3 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                  />
+                </div>
+
+                <div className="flex-1">
+                  <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+                    CATEGORY
+                  </label>
+                  <select
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value as Category)}
+                    className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-3 py-3 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                  >
+                    {(state.categories.length > 0
+                      ? state.categories
+                      : DEFAULT_CATEGORIES
+                    ).map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  onClick={handleDelete}
+                  className="px-4 py-3 rounded-xl bg-error/10 text-error font-label-caps text-label-caps hover:bg-error/20 transition-all border border-error/20"
+                >
+                  Delete
+                </button>
+                <div className="flex-1" />
+                <button
+                  onClick={onClose}
+                  className="px-4 py-3 rounded-xl border border-outline-variant text-on-surface font-label-caps text-label-caps hover:bg-surface-container-high transition-all"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleSave}
+                  disabled={saving || !Number(amount) || !description.trim()}
+                  className="px-6 py-3 rounded-xl bg-primary text-on-primary font-label-caps text-label-caps hover:brightness-110 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  {saving ? "Saving…" : "Save"}
+                </button>
+              </div>
             </div>
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 }
