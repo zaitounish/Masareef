@@ -50,7 +50,7 @@ export function EditTransactionModal({ transaction, onClose }: EditTransactionMo
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-end sm:justify-center items-center">
+    <div className="fixed inset-0 z-50 flex flex-col justify-center items-center p-4">
       {/* Backdrop */}
       <div
         className="absolute inset-0 bg-black/60 backdrop-blur-sm"
@@ -63,7 +63,7 @@ export function EditTransactionModal({ transaction, onClose }: EditTransactionMo
         role="dialog"
         aria-modal="true"
         aria-label="Edit transaction"
-        className="relative w-full sm:w-[400px] max-h-[90vh] bg-surface rounded-t-2xl sm:rounded-2xl flex flex-col shadow-2xl border border-outline-variant/20 animate-in fade-in slide-in-from-bottom-4 duration-300"
+        className="relative w-full sm:w-[400px] max-h-[90vh] bg-surface rounded-2xl flex flex-col shadow-2xl border border-outline-variant/20 animate-in fade-in slide-in-from-bottom-4 duration-300"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-outline-variant px-lg py-4 bg-surface flex-shrink-0 sm:px-lg sm:py-4">

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { signOut, useSession } from "next-auth/react";
+import { useSession } from "next-auth/react";
 import { useStore } from "@/lib/store";
 
 interface ProfileModalProps {
@@ -11,7 +11,7 @@ interface ProfileModalProps {
 
 export function ProfileModal({ isOpen, onClose }: ProfileModalProps) {
   const { data: session } = useSession();
-  const { state, setCurrency, updateUserDisplayName } = useStore();
+  const { state, setCurrency, updateUserDisplayName, updateUserImage } = useStore();
   const [avatarPreview, setAvatarPreview] = useState<string | null>(
     session?.user?.image || null
   );
@@ -49,6 +49,9 @@ export function ProfileModal({ isOpen, onClose }: ProfileModalProps) {
     setError(null);
     try {
       await updateUserDisplayName(displayName.trim());
+      if (avatarPreview && avatarPreview !== session?.user?.image) {
+        await updateUserImage(avatarPreview);
+      }
       onClose();
     } catch {
       setError("Failed to save profile");
@@ -57,15 +60,11 @@ export function ProfileModal({ isOpen, onClose }: ProfileModalProps) {
     }
   };
 
-  const handleSignOut = () => {
-    onClose();
-    void signOut({ callbackUrl: "/" });
-  };
 
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-end sm:justify-center items-center">
+    <div className="fixed inset-0 z-50 flex flex-col justify-center items-center p-4">
       {/* Backdrop */}
       <div
         className="absolute inset-0 bg-black/60 backdrop-blur-sm"
@@ -78,7 +77,7 @@ export function ProfileModal({ isOpen, onClose }: ProfileModalProps) {
         role="dialog"
         aria-modal="true"
         aria-label="Profile"
-        className="relative w-full sm:w-[400px] max-h-[90vh] bg-surface rounded-t-2xl sm:rounded-2xl flex flex-col shadow-2xl border border-outline-variant/20 animate-in fade-in slide-in-from-bottom-4 duration-300"
+        className="relative w-full sm:w-[400px] max-h-[90vh] bg-surface rounded-2xl flex flex-col shadow-2xl border border-outline-variant/20 animate-in fade-in slide-in-from-bottom-4 duration-300"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-outline-variant px-lg py-4 bg-surface flex-shrink-0 sm:px-lg sm:py-4">
@@ -165,17 +164,7 @@ export function ProfileModal({ isOpen, onClose }: ProfileModalProps) {
               </div>
             )}
 
-            <div className="flex flex-col gap-2 pt-4 border-t border-outline-variant">
-              <button
-                onClick={handleSignOut}
-                className="w-full py-3 rounded-xl bg-error/10 text-error font-label-caps text-label-caps hover:bg-error/20 transition-all border border-error/20"
-              >
-                <span className="material-symbols-outlined text-[18px] inline-block align-middle mr-2">logout</span>
-                Sign Out
-              </button>
-            </div>
-
-            <div className="flex gap-2">
+            <div className="flex gap-2 pt-4 border-t border-outline-variant">
               <button
                 onClick={onClose}
                 className="flex-1 py-3 rounded-xl border border-outline-variant text-on-surface font-label-caps text-label-caps hover:bg-surface-container-high transition-all"

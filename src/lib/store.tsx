@@ -42,6 +42,7 @@ import {
   getCurrency,
   updateCurrency,
   updateUserDisplayName,
+  updateUserImage,
   getBudgetCycles,
   createBudgetCycle,
   updateBudgetCycle,
@@ -214,6 +215,7 @@ export interface StoreApi {
   setCurrency: (currency: string) => Promise<void>;
   setCategories: (categories: Category[]) => void;
   updateUserDisplayName: (name: string) => Promise<void>;
+  updateUserImage: (image: string) => Promise<void>;
   // Cycles
   setPreferredMode: (mode: CycleMode) => Promise<void>;
   createCycle: (data: {
@@ -561,6 +563,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (result === null) return;
   }, []);
 
+  const updateUserImageVal = useCallback(async (image: string) => {
+    const result = await runWithRetry(() => updateUserImage(image), "Failed to save avatar");
+    if (result === null) return;
+  }, []);
+
   const setCategories = useCallback(async (categories: Category[]) => {
     dispatch({ type: "SET_CATEGORIES", categories });
   }, []);
@@ -638,6 +645,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setCurrency: setCurrencyVal,
       setCategories,
       updateUserDisplayName: updateUserDisplayNameVal,
+      updateUserImage: updateUserImageVal,
       // Cycles
       setPreferredMode: setPreferredModeVal,
       createCycle: createCycleVal,
@@ -645,7 +653,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setActiveCycle: setActiveCycleVal,
       migrateLegacySettings: migrateLegacySettingsVal,
     }),
-    [state, loaded, addTransaction, updateTransactionById, deleteTransactionById, setMonthlySettingsForMonth, addGoalGoal, updateGoalById, deleteGoalById, setGroqKeyVal, setCurrencyVal, setGeminiKeyVal, setCategories, updateUserDisplayNameVal, setPreferredModeVal, createCycleVal, updateCycleVal, setActiveCycleVal, migrateLegacySettingsVal]
+    [state, loaded, addTransaction, updateTransactionById, deleteTransactionById, setMonthlySettingsForMonth, addGoalGoal, updateGoalById, deleteGoalById, setGroqKeyVal, setCurrencyVal, setGeminiKeyVal, setCategories, updateUserDisplayNameVal, updateUserImageVal, setPreferredModeVal, createCycleVal, updateCycleVal, setActiveCycleVal, migrateLegacySettingsVal]
   );
 
   return <StoreContext.Provider value={api}>{children}</StoreContext.Provider>;

@@ -27,27 +27,27 @@ export function getAuthOptions() {
               credentials: {
                 email: { label: "Email", type: "email", placeholder: "dev@local" },
               },
-              async authorize(credentials) {
-                if (!credentials?.email) return null;
-                const email = credentials.email as string;
-                let user = await prisma.user.findUnique({ where: { email } });
-                if (!user) {
-                  user = await prisma.user.create({
-                    data: {
-                      email,
-                      name: email.split("@")[0],
-                      categories: {
-                        create: DEFAULT_CATEGORIES.map((name, index) => ({
-                          name,
-                          isDefault: true,
-                          order: index,
-                        })),
-                      },
-                    },
-                  });
-                }
-                return { id: user.id, email: user.email, name: user.name, currency: user.currency };
-              },
+async authorize(credentials) {
+                    if (!credentials?.email) return null;
+                    const email = credentials.email as string;
+                    let user = await prisma.user.findUnique({ where: { email } });
+                    if (!user) {
+                      user = await prisma.user.create({
+                        data: {
+                          email,
+                          name: email.split("@")[0],
+                          categories: {
+                            create: DEFAULT_CATEGORIES.map((name, index) => ({
+                              name,
+                              isDefault: true,
+                              order: index,
+                            })),
+                          },
+                        },
+                      });
+                    }
+                    return { id: user.id, email: user.email, name: user.name, image: user.image, currency: user.currency };
+                  },
             }),
           ]
         : []),
@@ -80,6 +80,7 @@ export function getAuthOptions() {
         if (user) {
           token.id = user.id;
           token.currency = user.currency ?? "EGP";
+          token.image = user.image ?? null;
         }
         return token;
       },
@@ -87,6 +88,7 @@ export function getAuthOptions() {
         if (session.user && token) {
           session.user.id = token.id as string;
           session.user.currency = token.currency as string;
+          session.user.image = token.image ?? null;
         }
         return session;
       },

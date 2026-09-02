@@ -286,6 +286,15 @@ export async function updateUserDisplayName(name: string) {
   return { success: true };
 }
 
+export async function updateUserImage(image: string) {
+  const userId = await getUserId();
+  await prisma.user.update({
+    where: { id: userId },
+    data: { image },
+  });
+  return { success: true };
+}
+
 // ============================
 // Categories
 // ============================
