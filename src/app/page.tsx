@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import Link from "next/link";
 import {
   LineChart,
@@ -16,21 +16,31 @@ import {
 import {
   useDashboardData,
   useStore,
+  useCycles,
+  useActiveCycle,
+  useCycleDashboardData,
 } from "@/lib/store";
 import {
   CATEGORY_COLORS,
   formatAmount,
   monthKey,
   monthLabel,
+  BudgetCycle,
+  formatDate,
 } from "@/lib/types";
 
 const RING_CIRCUMFERENCE = 2 * Math.PI * 45;
 
 export default function Dashboard() {
   const { state } = useStore();
-  const [selectedMonth, setSelectedMonth] = useState(() => monthKey(new Date()));
+  const cycles = useCycles();
+  const activeCycle = useActiveCycle();
+  const [selectedCycleId, setSelectedCycleId] = useState<string | null>(() => activeCycle?.id ?? null);
 
-  const { totals, breakdown, pacing, trends } = useDashboardData(selectedMonth);
+  // Default to active cycle if none selected
+  const cycleId = selectedCycleId ?? activeCycle?.id;
+  const { totals, breakdown, pacing, trends } = useCycleDashboardData(cycleId ?? "");
+  const selectedCycle = cycles.find((c: BudgetCycle) => c.id === cycleId);
 
   const hasSpending = totals.spent > 0;
   const donutTotal = breakdown.reduce((s, b) => s + b.total, 0);
@@ -71,11 +81,15 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* Month selector */}
+      {/* Cycle selector */}
       <section className="flex items-center justify-between">
         <div>
           <h2 className="font-headline-lg-mobile text-headline-lg-mobile text-on-surface">
-            {monthLabel(selectedMonth)}
+            {selectedCycle && selectedCycle.mode === "monthly" 
+              ? monthLabel(selectedCycle.month!)
+              : selectedCycle && selectedCycle.mode === "custom"
+                ? `${formatDate(selectedCycle.startDate!)} – ${selectedCycle.endDate ? formatDate(selectedCycle.endDate) : "Ongoing"}`
+                : "No cycle selected"}
           </h2>
           <p className="font-body-sm text-body-sm text-on-surface-variant">
             {new Date().toLocaleDateString("en-GB", {
@@ -85,12 +99,20 @@ export default function Dashboard() {
             })}
           </p>
         </div>
-        <input
-          type="month"
-          value={selectedMonth}
-          onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
+        <select
+          value={cycleId ?? ""}
+          onChange={(e) => e.target.value && setSelectedCycleId(e.target.value)}
           className="bg-surface-container border border-outline-variant rounded-lg px-3 py-1 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
-        />
+        >
+          {cycles.map((cycle: BudgetCycle) => (
+            <option key={cycle.id} value={cycle.id}>
+              {cycle.mode === "monthly" 
+                ? monthLabel(cycle.month!)
+                : `${formatDate(cycle.startDate!)} – ${cycle.endDate ? formatDate(cycle.endDate) : "Ongoing"}`}
+              {cycle.isActive && " (Active)"}
+            </option>
+          ))}
+        </select>
       </section>
 
       {/* Summary Dashboard (Bento Grid Style) */}
@@ -314,6 +336,45 @@ export default function Dashboard() {
                 );
               })}
             </div>
+          )}
+        </section>
+
+        {/* Sadqa Progress */}
+        <section className="glass-card rounded-xl p-lg flex flex-col gap-md">
+          <h2 className="text-[20px] leading-[28px] font-semibold text-on-surface flex items-center gap-2">
+            <span className="material-symbols-outlined text-tertiary">volunteer_activism</span>
+            Sadqa Tracker
+          </h2>
+          {totals.sadqaGoal > 0 ? (
+            <div className="flex flex-col gap-4 mt-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <div className="w-3 h-3 rounded-full" style={{ backgroundColor: CATEGORY_COLORS.Sadqa }}></div>
+                  <span className="text-[14px] leading-[20px] font-normal text-on-surface-variant">Sadqa Goal</span>
+                </div>
+                <span className="text-[14px] leading-[20px] font-medium text-on-surface">
+                  {formatAmount(totals.sadqaSpent)} / {formatAmount(totals.sadqaGoal)} {state.currency}
+                </span>
+              </div>
+              <div className="h-2.5 rounded-full bg-surface/70 overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all duration-500"
+                  style={{
+                    width: `${Math.min(100, (totals.sadqaSpent / totals.sadqaGoal) * 100)}%`,
+                    background: "linear-gradient(90deg, #fbbf24, #ffb783)",
+                  }}
+                ></div>
+              </div>
+              <p className={`font-body-sm text-body-sm ${totals.sadqaSpent > totals.sadqaGoal ? "text-tertiary" : "text-on-surface-variant"}`}>
+                {totals.sadqaSpent >= totals.sadqaGoal
+                  ? `Goal achieved! ${formatAmount(totals.sadqaSpent - totals.sadqaGoal)} over`
+                  : `${formatAmount(totals.sadqaGoal - totals.sadqaSpent)} remaining to reach goal`}
+              </p>
+            </div>
+          ) : (
+            <p className="font-body-sm text-body-sm text-on-surface-variant mt-4">
+              Set a Sadqa goal in Settings to track progress.
+            </p>
           )}
         </section>
 

@@ -1,19 +1,33 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { useStore, useMonthTotals } from "@/lib/store";
-import { formatAmount, monthKey, monthLabel, MonthlySettings } from "@/lib/types";
+import { useStore, useMonthTotals, useCycles, usePreferredMode, useActiveCycle } from "@/lib/store";
+import { formatAmount, monthKey, monthLabel, MonthlySettings, CycleMode, BudgetCycle, formatDate } from "@/lib/types";
 import { createCategory, deleteCategory, getCategories } from "@/lib/actions";
 import { useTheme } from "@/lib/theme";
 import { InstallPrompt } from "@/components/InstallPrompt";
 
 export default function SettingsPage() {
-  const { state, setMonthlySettings, setGroqKey, setGeminiKey, setCurrency: setStoreCurrency, setCategories, addGoal, updateGoal, deleteGoal } = useStore();
+  const { state, setMonthlySettings, setGroqKey, setGeminiKey, setCurrency: setStoreCurrency, setCategories, addGoal, updateGoal, deleteGoal, createCycle, updateCycle, setActiveCycle, setPreferredMode, migrateLegacySettings } = useStore();
+  const cycles = state.cycles;
+  const preferredMode = state.preferredMode;
   const { theme, toggleTheme } = useTheme();
   const [selectedMonth, setSelectedMonth] = useState(() => monthKey(new Date()));
   const [groqKey, setGroqKeyInput] = useState(state.groqKey);
   const [geminiKeyInput, setGeminiKeyInput] = useState(state.geminiKey);
   const [currencyInput, setCurrencyInput] = useState(state.currency);
+  const [budgetMode, setBudgetMode] = useState<CycleMode>(state.preferredMode || "monthly");
+  
+  // Custom cycle form state
+  const [customStartDate, setCustomStartDate] = useState("");
+  const [customEndDate, setCustomEndDate] = useState("");
+  const [customEndOngoing, setCustomEndOngoing] = useState(true);
+  const [customIncome, setCustomIncome] = useState("");
+  const [customBudget, setCustomBudget] = useState("");
+  const [customSadqaGoal, setCustomSadqaGoal] = useState("");
+  const [editingCycleId, setEditingCycleId] = useState<string | null>(null);
+  
+  const activeCycle = cycles.find((c: BudgetCycle) => c.isActive && c.mode === "custom") || cycles.find((c: BudgetCycle) => c.mode === "monthly" && c.month === monthKey(new Date()));
 
   // Keep inputs in sync when store loads from DB (render-time adjustment pattern)
   const [lastStoreGroqKey, setLastStoreGroqKey] = useState(state.groqKey);
@@ -201,249 +215,519 @@ export default function SettingsPage() {
         </p>
       </section>
 
-      {/* Monthly Setup */}
+      {/* Budget Cycle */}
       <div className="glass-card rounded-xl p-lg flex flex-col gap-6">
+        {/* Mode Toggle */}
         <div>
-          <div className="flex justify-between items-center mb-4">
-            <h3 className="font-title-md text-title-md text-on-surface">Monthly Setup</h3>
-            <input
-              type="month"
-              value={selectedMonth}
-              onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
-              className="bg-surface-container-high border border-outline-variant rounded-lg px-3 py-1 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
-            />
-          </div>
-
+          <h3 className="font-title-md text-title-md text-on-surface mb-4">Budget Cycle</h3>
           <p className="font-body-sm text-body-sm text-on-surface-variant mb-4">
-            Since your salary fluctuates, you can set a specific income for this month
-            to track your pacing accurately. Values are pre-filled — edit only what
-            you want to change.
+            Choose how you want to track your budget periods.
           </p>
-
-          <div className="flex flex-col gap-4">
-            <div>
-              <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                INCOME FOR THIS MONTH ({state.currency})
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={income}
-                onChange={(e) => setMonthFieldValue("income", e.target.value)}
-                placeholder="e.g. 50000"
-                className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-              />
-            </div>
-
-            <div>
-              <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                BUDGET THIS MONTH ({state.currency})
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={budget}
-                onChange={(e) => setMonthFieldValue("budget", e.target.value)}
-                placeholder="Defaults to income"
-                className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-              />
-            </div>
-
-            <div>
-              <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                SADQA GOAL ({state.currency})
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={sadqaGoal}
-                onChange={(e) => setMonthFieldValue("sadqaGoal", e.target.value)}
-                placeholder="e.g. 2000"
-                className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="border-t border-outline-variant/30 pt-6">
-          <h3 className="font-title-md text-title-md text-on-surface mb-4">Integrations</h3>
-          <div>
-            <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-              GROQ API KEY
-            </label>
-            <input
-              type="password"
-              placeholder="gsk_..."
-              value={groqKey}
-              onChange={(e) => setGroqKeyInput(e.target.value)}
-              className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface font-mono-data text-mono-data focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-            />
-            {state.groqKey && (
-              <p className="font-body-sm text-body-sm text-primary mt-1 flex items-center gap-1">
-                <span className="material-symbols-outlined text-[14px]">check_circle</span>
-                Key saved to your account
-              </p>
-            )}
-            <p className="font-body-sm text-body-sm text-on-surface-variant mt-2">
-              Required for voice input and AI expense extraction. Get a free key at{" "}
-              <a
-                href="https://console.groq.com/keys"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-primary underline"
-              >
-                console.groq.com/keys
-              </a>
-              . Saved to your account.
-            </p>
-          </div>
-        </div>
-
-        <div className="border-t border-outline-variant/30 pt-6">
-          <h3 className="font-title-md text-title-md text-on-surface mb-4">Backup AI Key (optional)</h3>
-          <div>
-            <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-              GEMINI API KEY (Free Tier)
-            </label>
-            <input
-              type="password"
-              placeholder="AIza..."
-              value={geminiKeyInput}
-              onChange={(e) => setGeminiKeyInput(e.target.value)}
-              className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface font-mono-data text-mono-data focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-            />
-            {state.geminiKey && (
-              <p className="font-body-sm text-body-sm text-primary mt-1 flex items-center gap-1">
-                <span className="material-symbols-outlined text-[14px]">check_circle</span>
-                Key saved to your account
-              </p>
-            )}
-            <p className="font-body-sm text-body-sm text-on-surface-variant mt-2">
-              Used automatically when no Groq key is set (or Groq fails). Get a free key at{" "}
-              <a
-                href="https://aistudio.google.com/apikey"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-primary underline"
-              >
-                Google AI Studio
-              </a>
-              .
-            </p>
-          </div>
-        </div>
-
-        {/* Categories Section */}
-        <div className="border-t border-outline-variant/30 pt-6">
-          <h3 className="font-title-md text-title-md text-on-surface mb-4">Categories</h3>
-          <div className="flex flex-col gap-4">
-            <div className="flex gap-2">
-              <input
-                type="text"
-                placeholder="e.g. Food, Transportation"
-                value={newCategory}
-                onChange={(e) => setNewCategory(e.target.value)}
-                onKeyDown={async (e) => {
-                  if (e.key === "Enter") await handleAddCategory();
-                }}
-                className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-              />
-              <button
-                onClick={handleAddCategory}
-                disabled={!newCategory.trim()}
-                className="px-4 py-2 rounded-lg bg-primary text-on-primary font-label-caps text-label-caps hover:brightness-110 transition-all disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
-              >
-                Add Category
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              {managedCategories.map((cat) => (
-                <div key={cat.id} className="flex items-center gap-2">
-                  <span
-                    className={`px-3 py-1 rounded text-[10px] font-label-caps ${
-                      cat.name === "Not Settled"
-                        ? "bg-secondary/20 text-secondary"
-                        : "bg-surface-container-high text-on-surface"
-                    }`}
-                  >
-                    {cat.name}
-                  </span>
-                  <button
-                    onClick={() => handleDeleteCategory(cat.id)}
-                    className="w-5 h-5 rounded-full flex items-center justify-center text-on-surface-variant/60 hover:text-error hover:bg-error/10 transition-colors"
-                    aria-label={`Remove ${cat.name} category`}
-                  >
-                    <span className="material-symbols-outlined text-[12px]">close</span>
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Currency Setting */}
-        <div className="border-t border-outline-variant/30 pt-6">
-          <h3 className="font-title-md text-title-md text-on-surface mb-4">Regional</h3>
-          <div>
-            <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-              CURRENCY
-            </label>
-            <input
-              type="text"
-              placeholder="EGP"
-              value={currencyInput}
-              onChange={(e) => setCurrencyInput(e.target.value.toUpperCase())}
-              className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface font-mono-data text-mono-data focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-            />
-            <p className="font-body-sm text-body-sm text-on-surface-variant mt-2">
-              The currency symbol to display throughout the app.
-            </p>
-          </div>
-        </div>
-
-        {/* Theme Toggle */}
-        <div className="border-t border-outline-variant/30 pt-6">
-          <h3 className="font-title-md text-title-md text-on-surface mb-4">Appearance</h3>
-          <div className="flex items-center justify-between">
-            <div>
-              <h4 className="font-label-caps text-label-caps text-on-surface mb-1">
-                THEME
-              </h4>
-              <p className="font-body-sm text-body-sm text-on-surface-variant">
-                Choose your preferred color scheme
-              </p>
-            </div>
+          <div className="flex gap-2">
             <button
-              onClick={toggleTheme}
-              className="relative w-14 h-8 rounded-full transition-colors duration-200 flex items-center justify-center p-0.5"
-              style={{
-                backgroundColor: theme === "light" ? "var(--color-primary)" : "var(--color-outline-variant)",
-              }}
+              onClick={() => { setBudgetMode("monthly"); setPreferredMode("monthly"); }}
+              className={`flex-1 py-3 rounded-xl font-label-caps text-label-caps transition-all ${
+                budgetMode === "monthly"
+                  ? "bg-primary text-on-primary"
+                  : "border border-outline-variant bg-surface-container text-on-surface hover:bg-surface-container-high"
+              }`}
             >
-              <span
-                className="w-7 h-7 rounded-full bg-white shadow-md flex items-center justify-center transition-transform duration-200"
-                style={{
-                  transform: theme === "light" ? "translateX(100%)" : "translateX(0)",
-                }}
-              >
-                {theme === "light" ? (
-                  <span className="material-symbols-outlined text-[20px]" style={{ color: "var(--color-primary)" }}>
-                    light_mode
-                  </span>
-                ) : (
-                  <span className="material-symbols-outlined text-[20px]" style={{ color: "var(--color-outline)" }}>
-                    dark_mode
-                  </span>
-                )}
-              </span>
+              Monthly
+            </button>
+            <button
+              onClick={() => { setBudgetMode("custom"); setPreferredMode("custom"); }}
+              className={`flex-1 py-3 rounded-xl font-label-caps text-label-caps transition-all ${
+                budgetMode === "custom"
+                  ? "bg-primary text-on-primary"
+                  : "border border-outline-variant bg-surface-container text-on-surface hover:bg-surface-container-high"
+              }`}
+            >
+              Custom Cycle
             </button>
           </div>
         </div>
 
+        {/* Monthly Mode UI */}
+        {budgetMode === "monthly" && (
+          <div className="border-t border-outline-variant/30 pt-6 space-y-6">
+            <div>
+              <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+                MONTH
+              </label>
+              <input
+                type="month"
+                value={selectedMonth}
+                onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
+                className="bg-surface-container-high border border-outline-variant rounded-lg px-3 py-1 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+              />
+            </div>
+
+            <p className="font-body-sm text-body-sm text-on-surface-variant">
+              Since your salary fluctuates, you can set a specific income for this month
+              to track your pacing accurately. Values are pre-filled — edit only what
+              you want to change.
+            </p>
+
+            <div className="flex flex-col gap-4">
+              <div>
+                <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+                  INCOME FOR THIS MONTH ({state.currency})
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={income}
+                  onChange={(e) => setMonthFieldValue("income", e.target.value)}
+                  placeholder="e.g. 50000"
+                  className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                />
+              </div>
+
+              <div>
+                <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+                  BUDGET THIS MONTH ({state.currency})
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={budget}
+                  onChange={(e) => setMonthFieldValue("budget", e.target.value)}
+                  placeholder="Defaults to income"
+                  className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                />
+              </div>
+
+              <div>
+                <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+                  SADQA GOAL ({state.currency})
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={sadqaGoal}
+                  onChange={(e) => setMonthFieldValue("sadqaGoal", e.target.value)}
+                  placeholder="e.g. 2000"
+                  className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Custom Cycle UI */}
+        {budgetMode === "custom" && (
+          <div className="border-t border-outline-variant/30 pt-6 space-y-6">
+            {/* Active Cycle Display */}
+            {activeCycle && activeCycle.mode === "custom" && !editingCycleId && (
+              <div className="bg-surface-container rounded-xl p-lg border border-outline-variant/30">
+                <h4 className="font-label-caps text-label-caps text-on-surface-variant mb-2">
+                  Active Cycle
+                </h4>
+                <div className="flex flex-col gap-2 mb-4">
+                  <div className="flex items-center gap-2">
+                    <span className="material-symbols-outlined text-primary">event</span>
+                    <span className="font-body-sm text-body-sm text-on-surface">
+                      {activeCycle.startDate ? formatDate(activeCycle.startDate) : "—"} 
+                      {activeCycle.endDate ? " → " + formatDate(activeCycle.endDate) : " → Ongoing"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="material-symbols-outlined text-secondary">account_balance_wallet</span>
+                    <span className="font-body-sm text-body-sm text-on-surface">
+                      Income: <span className="font-mono-data text-mono-data">{formatAmount(activeCycle.income)}</span> {state.currency}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="material-symbols-outlined text-secondary">account_balance</span>
+                    <span className="font-body-sm text-body-sm text-on-surface">
+                      Budget: <span className="font-mono-data text-mono-data">{formatAmount(activeCycle.budget)}</span> {state.currency}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="material-symbols-outlined text-tertiary">volunteer_activism</span>
+                    <span className="font-body-sm text-body-sm text-on-surface">
+                      Sadqa Goal: <span className="font-mono-data text-mono-data">{formatAmount(activeCycle.sadqaGoal)}</span> {state.currency}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setEditingCycleId(activeCycle.id)}
+                  className="w-full py-3 rounded-xl border border-outline-variant text-on-surface font-label-caps text-label-caps hover:bg-surface-container-high transition-all"
+                >
+                  Edit Cycle
+                </button>
+              </div>
+            )}
+
+            {/* Cycle Editor Form */}
+            {(editingCycleId || !activeCycle || (activeCycle && activeCycle.mode === "monthly")) && (
+              <div className="bg-surface-container rounded-xl p-lg border border-outline-variant/30">
+                <h4 className="font-label-caps text-label-caps text-on-surface-variant mb-4">
+                  {editingCycleId ? "Edit Cycle" : "Start New Cycle"}
+                </h4>
+                <div className="flex flex-col gap-4">
+                  <div>
+                    <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+                      START DATE <span className="text-error">*</span>
+                    </label>
+                    <input
+                      type="date"
+                      value={customStartDate}
+                      onChange={(e) => setCustomStartDate(e.target.value)}
+                      min={editingCycleId ? undefined : monthKey(new Date()).slice(0, 7) + "-01"}
+                      className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block flex items-center gap-2">
+                      END DATE
+                      <input
+                        type="checkbox"
+                        checked={customEndOngoing}
+                        onChange={(e) => setCustomEndOngoing(e.target.checked)}
+                        className="w-4 h-4 rounded border-outline-variant text-primary focus:ring-primary"
+                      />
+                      <span className="font-body-sm text-body-sm text-on-surface-variant">Still open (ongoing)</span>
+                    </label>
+                  </div>
+
+                  {!customEndOngoing && (
+                    <div>
+                      <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+                        END DATE
+                      </label>
+                      <input
+                        type="date"
+                        value={customEndDate}
+                        onChange={(e) => setCustomEndDate(e.target.value)}
+                        min={customStartDate}
+                        className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+                      INCOME ({state.currency})
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={customIncome}
+                      onChange={(e) => setCustomIncome(e.target.value)}
+                      placeholder="e.g. 50000"
+                      className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+                      BUDGET ({state.currency})
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={customBudget}
+                      onChange={(e) => setCustomBudget(e.target.value)}
+                      placeholder="Defaults to income"
+                      className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+                      SADQA GOAL ({state.currency})
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={customSadqaGoal}
+                      onChange={(e) => setCustomSadqaGoal(e.target.value)}
+                      placeholder="e.g. 2000"
+                      className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                    />
+                  </div>
+
+                  <div className="flex gap-2 pt-2">
+                    <button
+                      onClick={() => {
+                        setEditingCycleId(null);
+                        setCustomStartDate("");
+                        setCustomEndDate("");
+                        setCustomEndOngoing(true);
+                        setCustomIncome("");
+                        setCustomBudget("");
+                        setCustomSadqaGoal("");
+                      }}
+                      className="flex-1 py-3 rounded-xl border border-outline-variant text-on-surface font-label-caps text-label-caps hover:bg-surface-container-high transition-all"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      onClick={async () => {
+                        if (!customStartDate || !customIncome) return;
+                        const inc = Number(customIncome);
+                        const bud = customBudget ? Number(customBudget) : inc;
+                        const sadqa = customSadqaGoal ? Number(customSadqaGoal) : 0;
+                        if (editingCycleId) {
+                          await updateCycle(editingCycleId, {
+                            income: inc,
+                            budget: bud,
+                            sadqaGoal: sadqa,
+                            endDate: customEndOngoing ? undefined : customEndDate,
+                          });
+                        } else {
+                          await createCycle({
+                            mode: "custom",
+                            startDate: customStartDate,
+                            endDate: customEndOngoing ? undefined : customEndDate,
+                            income: inc,
+                            budget: bud,
+                            sadqaGoal: sadqa,
+                          });
+                        }
+                        setEditingCycleId(null);
+                        setCustomStartDate("");
+                        setCustomEndDate("");
+                        setCustomEndOngoing(true);
+                        setCustomIncome("");
+                        setCustomBudget("");
+                        setCustomSadqaGoal("");
+                      }}
+                      className="flex-1 py-3 rounded-xl bg-primary text-on-primary font-label-caps text-label-caps hover:brightness-110 transition-all"
+                    >
+                      {editingCycleId ? "Save Cycle" : "Start Cycle"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Past Cycles List */}
+            <div className="border-t border-outline-variant/30 pt-6">
+              <h4 className="font-label-caps text-label-caps text-on-surface-variant mb-4">
+                Past Cycles
+              </h4>
+              {cycles.filter((c: BudgetCycle) => c.mode === "custom" && c.id !== activeCycle?.id).length === 0 ? (
+                <p className="font-body-sm text-body-sm text-on-surface-variant py-4 text-center">
+                  No past custom cycles yet.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {cycles
+                    .filter((c: BudgetCycle) => c.mode === "custom" && c.id !== activeCycle?.id)
+                    .sort((a: BudgetCycle, b: BudgetCycle) => new Date(b.startDate || 0).getTime() - new Date(a.startDate || 0).getTime())
+                    .map((cycle: BudgetCycle) => (
+                      <div key={cycle.id} className="bg-surface-container rounded-xl p-md flex items-center justify-between">
+                        <div className="flex items-center gap-3">
+                          <span className="material-symbols-outlined text-on-surface-variant">event_note</span>
+                          <div>
+                            <p className="font-body-sm text-body-sm text-on-surface">
+                              {cycle.startDate ? formatDate(cycle.startDate) : "—"} →{" "}
+                              {cycle.endDate ? formatDate(cycle.endDate) : "Ongoing"}
+                            </p>
+                            <p className="font-mono-data text-mono-data text-on-surface-variant text-[12px]">
+                              Budget: {formatAmount(cycle.budget)} {state.currency}
+                            </p>
+                          </div>
+                        </div>
+                        <span className={`px-2 py-1 rounded text-[10px] font-label-caps ${
+                          cycle.isActive ? "bg-primary/20 text-primary" : "bg-outline-variant/20 text-on-surface-variant"
+                        }`}>
+                          {cycle.isActive ? "Active" : "Closed"}
+                        </span>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Integrations */}
+      <div className="glass-card rounded-xl p-lg flex flex-col gap-6">
+        <h3 className="font-title-md text-title-md text-on-surface">Integrations</h3>
+        <div>
+          <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+            GROQ API KEY
+          </label>
+          <input
+            type="password"
+            placeholder="gsk_..."
+            value={groqKey}
+            onChange={(e) => setGroqKeyInput(e.target.value)}
+            className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface font-mono-data text-mono-data focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+          />
+          {state.groqKey && (
+            <p className="font-body-sm text-body-sm text-primary mt-1 flex items-center gap-1">
+              <span className="material-symbols-outlined text-[14px]">check_circle</span>
+              Key saved to your account
+            </p>
+          )}
+          <p className="font-body-sm text-body-sm text-on-surface-variant mt-2">
+            Required for voice input and AI expense extraction. Get a free key at{" "}
+            <a
+              href="https://console.groq.com/keys"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-primary underline"
+            >
+              console.groq.com/keys
+            </a>
+            . Saved to your account.
+          </p>
+        </div>
+      </div>
+
+      {/* Backup AI Key */}
+      <div className="glass-card rounded-xl p-lg flex flex-col gap-6">
+        <h3 className="font-title-md text-title-md text-on-surface mb-4">Backup AI Key (optional)</h3>
+        <div>
+          <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+            GEMINI API KEY (Free Tier)
+          </label>
+          <input
+            type="password"
+            placeholder="AIza..."
+            value={geminiKeyInput}
+            onChange={(e) => setGeminiKeyInput(e.target.value)}
+            className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface font-mono-data text-mono-data focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+          />
+          {state.geminiKey && (
+            <p className="font-body-sm text-body-sm text-primary mt-1 flex items-center gap-1">
+              <span className="material-symbols-outlined text-[14px]">check_circle</span>
+              Key saved to your account
+            </p>
+          )}
+          <p className="font-body-sm text-body-sm text-on-surface-variant mt-2">
+            Used automatically when no Groq key is set (or Groq fails). Get a free key at{" "}
+            <a
+              href="https://aistudio.google.com/apikey"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-primary underline"
+            >
+              Google AI Studio
+            </a>
+            .
+          </p>
+        </div>
+      </div>
+
+      {/* Categories Section */}
+      <div className="glass-card rounded-xl p-lg flex flex-col gap-6">
+        <h3 className="font-title-md text-title-md text-on-surface">Categories</h3>
+        <div className="flex flex-col gap-4">
+          <div className="flex gap-2">
+            <input
+              type="text"
+              placeholder="e.g. Food, Transportation"
+              value={newCategory}
+              onChange={(e) => setNewCategory(e.target.value)}
+              onKeyDown={async (e) => {
+                if (e.key === "Enter") await handleAddCategory();
+              }}
+              className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+            />
+            <button
+              onClick={handleAddCategory}
+              disabled={!newCategory.trim()}
+              className="px-4 py-2 rounded-lg bg-primary text-on-primary font-label-caps text-label-caps hover:brightness-110 transition-all disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
+            >
+              Add Category
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            {managedCategories.map((cat) => (
+              <div key={cat.id} className="flex items-center gap-2">
+                <span
+                  className={`px-3 py-1 rounded text-[10px] font-label-caps ${
+                    cat.name === "Not Settled"
+                      ? "bg-secondary/20 text-secondary"
+                      : "bg-surface-container-high text-on-surface"
+                  }`}
+                >
+                  {cat.name}
+                </span>
+                <button
+                  onClick={() => handleDeleteCategory(cat.id)}
+                  className="w-5 h-5 rounded-full flex items-center justify-center text-on-surface-variant/60 hover:text-error hover:bg-error/10 transition-colors"
+                  aria-label={`Remove ${cat.name} category`}
+                >
+                  <span className="material-symbols-outlined text-[12px]">close</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Currency Setting */}
+      <div className="glass-card rounded-xl p-lg flex flex-col gap-6">
+        <h3 className="font-title-md text-title-md text-on-surface">Regional</h3>
+        <div>
+          <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+            CURRENCY
+          </label>
+          <input
+            type="text"
+            placeholder="EGP"
+            value={currencyInput}
+            onChange={(e) => setCurrencyInput(e.target.value.toUpperCase())}
+            className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface font-mono-data text-mono-data focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+          />
+          <p className="font-body-sm text-body-sm text-on-surface-variant mt-2">
+            The currency symbol to display throughout the app.
+          </p>
+        </div>
+      </div>
+
+      {/* Theme Toggle */}
+      <div className="glass-card rounded-xl p-lg flex flex-col gap-6">
+        <h3 className="font-title-md text-title-md text-on-surface">Appearance</h3>
+        <div className="flex items-center justify-between">
+          <div>
+            <h4 className="font-label-caps text-label-caps text-on-surface mb-1">
+              THEME
+            </h4>
+            <p className="font-body-sm text-body-sm text-on-surface-variant">
+              Choose your preferred color scheme
+            </p>
+          </div>
+          <button
+            onClick={toggleTheme}
+            className="relative w-14 h-8 rounded-full transition-colors duration-200 flex items-center justify-center p-0.5"
+            style={{
+              backgroundColor: theme === "light" ? "var(--color-primary)" : "var(--color-outline-variant)",
+            }}
+          >
+            <span
+              className="w-7 h-7 rounded-full bg-white shadow-md flex items-center justify-center transition-transform duration-200"
+              style={{
+                transform: theme === "light" ? "translateX(100%)" : "translateX(0)",
+              }}
+            >
+              {theme === "light" ? (
+                <span className="material-symbols-outlined text-[20px]" style={{ color: "var(--color-primary)" }}>
+                  light_mode
+                </span>
+              ) : (
+                <span className="material-symbols-outlined text-[20px]" style={{ color: "var(--color-outline)" }}>
+                  dark_mode
+                </span>
+              )}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <div className="glass-card rounded-xl p-lg">
         <button
           onClick={handleSave}
-          className="w-full py-3 rounded-xl bg-primary text-on-primary font-bold shadow-[0px_10px_25px_-5px_rgba(192,193,255,0.5)] hover:brightness-110 transition-all mt-4 font-label-caps text-label-caps"
+          className="w-full py-3 rounded-xl bg-primary text-on-primary font-bold shadow-[0px_10px_25px_-5px_rgba(192,193,255,0.5)] hover:brightness-110 transition-all font-label-caps text-label-caps"
         >
           {savedFlash ? "Saved!" : "Save Settings"}
         </button>

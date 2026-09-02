@@ -13,7 +13,9 @@ import React, {
 import { useSession } from "next-auth/react";
 import {
   AppState,
+  BudgetCycle,
   Category,
+  CycleMode,
   MonthlySettings,
   SavingsGoal,
   Transaction,
@@ -40,6 +42,11 @@ import {
   getCurrency,
   updateCurrency,
   updateUserDisplayName,
+  getBudgetCycles,
+  createBudgetCycle,
+  updateBudgetCycle,
+  setActiveCycle,
+  migrateLegacySettings,
 } from "./actions";
 
 const STORAGE_KEY = "masareef-store-v1";
@@ -83,6 +90,8 @@ const initialState: AppState = {
   transactions: [],
   goals: [],
   monthlySettings: {},
+  cycles: [],
+  preferredMode: "monthly",
   groqKey: "",
   geminiKey: "",
   currency: "EGP",
@@ -103,7 +112,11 @@ type Action =
   | { type: "SET_GROQ_KEY"; key: string }
   | { type: "SET_GEMINI_KEY"; key: string }
   | { type: "SET_CURRENCY"; currency: string }
-  | { type: "SET_CATEGORIES"; categories: Category[] };
+  | { type: "SET_CATEGORIES"; categories: Category[] }
+  | { type: "SET_CYCLES"; cycles: BudgetCycle[] }
+  | { type: "ADD_CYCLE"; cycle: BudgetCycle }
+  | { type: "UPDATE_CYCLE"; id: string; patch: Partial<BudgetCycle> }
+  | { type: "SET_PREFERRED_MODE"; mode: CycleMode };
 
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -163,6 +176,19 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, currency: action.currency };
     case "SET_CATEGORIES":
       return { ...state, categories: action.categories };
+    case "SET_CYCLES":
+      return { ...state, cycles: action.cycles };
+    case "ADD_CYCLE":
+      return { ...state, cycles: [action.cycle, ...state.cycles] };
+    case "UPDATE_CYCLE":
+      return {
+        ...state,
+        cycles: state.cycles.map((c) =>
+          c.id === action.id ? { ...c, ...action.patch } : c
+        ),
+      };
+    case "SET_PREFERRED_MODE":
+      return { ...state, preferredMode: action.mode };
     default:
       return state;
   }
@@ -188,6 +214,20 @@ export interface StoreApi {
   setCurrency: (currency: string) => Promise<void>;
   setCategories: (categories: Category[]) => void;
   updateUserDisplayName: (name: string) => Promise<void>;
+  // Cycles
+  setPreferredMode: (mode: CycleMode) => Promise<void>;
+  createCycle: (data: {
+    mode: CycleMode;
+    month?: string;
+    startDate?: string;
+    endDate?: string;
+    income: number;
+    budget: number;
+    sadqaGoal: number;
+  }) => Promise<BudgetCycle | null>;
+  updateCycle: (id: string, patch: { income?: number; budget?: number; sadqaGoal?: number; endDate?: string; isActive?: boolean }) => Promise<void>;
+  setActiveCycle: (id: string) => Promise<void>;
+  migrateLegacySettings: () => Promise<void>;
 }
 
 const StoreContext = createContext<StoreApi | null>(null);
@@ -367,6 +407,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      // Fetch budget cycles
+      const cyclesResult = await getBudgetCycles();
+      if (loadSeq.current !== myRun) return;
+
+      // Migrate legacy monthly settings if no cycles exist
+      if (cyclesResult.length === 0 && Object.keys(settingsMap).length > 0) {
+        const migrateResult = await migrateLegacySettings();
+        if (loadSeq.current !== myRun) return;
+        // Re-fetch after migration
+        const refreshedCycles = await getBudgetCycles();
+        if (loadSeq.current !== myRun) return;
+        cyclesResult.push(...refreshedCycles);
+      }
+
       hasSyncedOnce.current = true;
       dispatch({
         type: "LOADED",
@@ -374,6 +428,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           transactions: recovered.transactions,
           goals: recovered.goals,
           monthlySettings: settingsMap,
+          cycles: cyclesResult,
+          preferredMode: "monthly",
           groqKey: groqKeyValue,
           geminiKey: geminiKeyValue,
           currency: currencyValue,
@@ -509,6 +565,63 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     dispatch({ type: "SET_CATEGORIES", categories });
   }, []);
 
+  const setPreferredModeVal = useCallback(async (mode: CycleMode) => {
+    const prev = stateRef.current.preferredMode;
+    dispatch({ type: "SET_PREFERRED_MODE", mode });
+    // No server action needed for preference, it's local-only
+  }, []);
+
+  const createCycleVal = useCallback(async (data: {
+    mode: CycleMode;
+    month?: string;
+    startDate?: string;
+    endDate?: string;
+    income: number;
+    budget: number;
+    sadqaGoal: number;
+  }): Promise<BudgetCycle | null> => {
+    const created = await runWithRetry(() => createBudgetCycle(data), "Failed to create cycle");
+    if (!created) return null;
+    dispatch({ type: "ADD_CYCLE", cycle: created });
+    return created;
+  }, []);
+
+  const updateCycleVal = useCallback(async (id: string, patch: { income?: number; budget?: number; sadqaGoal?: number; endDate?: string; isActive?: boolean }) => {
+    const prev = stateRef.current.cycles.find((c) => c.id === id);
+    dispatch({ type: "UPDATE_CYCLE", id, patch });
+    const result = await runWithRetry(() => updateBudgetCycle(id, patch), "Failed to update cycle");
+    if (result === null && prev) {
+      dispatch({ type: "UPDATE_CYCLE", id, patch: prev });
+    }
+  }, []);
+
+  const setActiveCycleVal = useCallback(async (id: string) => {
+    const cycle = stateRef.current.cycles.find((c) => c.id === id);
+    if (!cycle) return;
+    // Optimistically update
+    dispatch({ type: "UPDATE_CYCLE", id, patch: { isActive: true } });
+    // If another custom cycle was active, deactivate it
+    if (cycle.mode === "custom") {
+      for (const c of stateRef.current.cycles) {
+        if (c.id !== id && c.mode === "custom" && c.isActive) {
+          dispatch({ type: "UPDATE_CYCLE", id: c.id, patch: { isActive: false } });
+        }
+      }
+    }
+    const result = await runWithRetry(() => setActiveCycle(id), "Failed to set active cycle");
+    if (result === null) {
+      // Rollback
+      dispatch({ type: "UPDATE_CYCLE", id, patch: { isActive: false } });
+    }
+  }, []);
+
+  const migrateLegacySettingsVal = useCallback(async () => {
+    await runWithRetry(() => migrateLegacySettings(), "Failed to migrate settings");
+    // Re-fetch cycles
+    const cycles = await getBudgetCycles();
+    dispatch({ type: "SET_CYCLES", cycles });
+  }, []);
+
   const api = useMemo<StoreApi>(
     () => ({
       state,
@@ -525,8 +638,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setCurrency: setCurrencyVal,
       setCategories,
       updateUserDisplayName: updateUserDisplayNameVal,
+      // Cycles
+      setPreferredMode: setPreferredModeVal,
+      createCycle: createCycleVal,
+      updateCycle: updateCycleVal,
+      setActiveCycle: setActiveCycleVal,
+      migrateLegacySettings: migrateLegacySettingsVal,
     }),
-    [state, loaded, addTransaction, updateTransactionById, deleteTransactionById, setMonthlySettingsForMonth, addGoalGoal, updateGoalById, deleteGoalById, setGroqKeyVal, setCurrencyVal, setGeminiKeyVal, setCategories, updateUserDisplayNameVal]
+    [state, loaded, addTransaction, updateTransactionById, deleteTransactionById, setMonthlySettingsForMonth, addGoalGoal, updateGoalById, deleteGoalById, setGroqKeyVal, setCurrencyVal, setGeminiKeyVal, setCategories, updateUserDisplayNameVal, setPreferredModeVal, createCycleVal, updateCycleVal, setActiveCycleVal, migrateLegacySettingsVal]
   );
 
   return <StoreContext.Provider value={api}>{children}</StoreContext.Provider>;
@@ -545,6 +664,7 @@ export interface MonthTotals {
   budget: number;
   sadqaGoal: number;
   spent: number;
+  sadqaSpent: number;
   remaining: number;
 }
 
@@ -552,14 +672,19 @@ export function useMonthTotals(month: string): MonthTotals {
   const { state } = useStore();
   return useMemo(() => {
     const settings = state.monthlySettings[month] ?? emptyMonthlySettings();
-    const spent = state.transactions
-      .filter((t) => monthKey(t.date) === month)
+    const monthTxs = state.transactions.filter((t) => monthKey(t.date) === month);
+    const sadqaSpent = monthTxs
+      .filter((t) => t.category === "Sadqa")
+      .reduce((sum, t) => sum + t.amount, 0);
+    const spent = monthTxs
+      .filter((t) => t.category !== "Sadqa")
       .reduce((sum, t) => sum + t.amount, 0);
     return {
       income: settings.income,
       budget: settings.budget || settings.income,
       sadqaGoal: settings.sadqaGoal,
       spent,
+      sadqaSpent,
       remaining: (settings.budget || settings.income) - spent,
     };
   }, [state, month]);
@@ -657,6 +782,7 @@ export function usePacingData(month: string): PacingData {
     const dailySpend = new Map<number, number>();
     for (const tx of state.transactions) {
       if (monthKey(tx.date) !== month) continue;
+      if (tx.category === "Sadqa") continue;
       const day = Math.min(daysInMonth, Math.max(1, Number(tx.date.slice(8, 10))));
       dailySpend.set(day, (dailySpend.get(day) ?? 0) + tx.amount);
     }
@@ -703,7 +829,9 @@ export function usePacingData(month: string): PacingData {
 export function useDailyTrends(month: string) {
   const { state } = useStore();
   return useMemo(() => {
-    const monthTxs = state.transactions.filter((t) => monthKey(t.date) === month);
+    const monthTxs = state.transactions
+      .filter((t) => monthKey(t.date) === month)
+      .filter((t) => t.category !== "Sadqa");
     const byDay = new Map<string, number>();
     for (const tx of monthTxs) {
       const d = tx.date.slice(8, 10);
@@ -756,17 +884,24 @@ export function useDashboardData(month: string): DashboardData {
       if (monthKey(tx.date) !== month) continue;
       monthTxs.push(tx);
 
-      // For category breakdown
+      // For category breakdown (keep Sadqa visible)
       perCategory.set(tx.category, (perCategory.get(tx.category) ?? 0) + tx.amount);
 
-      // For pacing & trends
-      const day = Math.min(daysInMonth, Math.max(1, Number(tx.date.slice(8, 10))));
-      dailySpend.set(day, (dailySpend.get(day) ?? 0) + tx.amount);
-      const d = tx.date.slice(8, 10);
-      byDay.set(d, (byDay.get(d) ?? 0) + tx.amount);
+      // For pacing & trends (exclude Sadqa)
+      if (tx.category !== "Sadqa") {
+        const day = Math.min(daysInMonth, Math.max(1, Number(tx.date.slice(8, 10))));
+        dailySpend.set(day, (dailySpend.get(day) ?? 0) + tx.amount);
+        const d = tx.date.slice(8, 10);
+        byDay.set(d, (byDay.get(d) ?? 0) + tx.amount);
+      }
     }
 
-    const spent = monthTxs.reduce((sum, t) => sum + t.amount, 0);
+    const sadqaSpent = monthTxs
+      .filter((t) => t.category === "Sadqa")
+      .reduce((sum, t) => sum + t.amount, 0);
+    const spent = monthTxs
+      .filter((t) => t.category !== "Sadqa")
+      .reduce((sum, t) => sum + t.amount, 0);
     const totalByCategory = Array.from(perCategory.entries()).reduce((s, [, v]) => s + v, 0);
     const breakdown = Array.from(perCategory.entries())
       .map(([category, value]) => ({
@@ -827,6 +962,7 @@ export function useDashboardData(month: string): DashboardData {
         budget: budget,
         sadqaGoal: settings.sadqaGoal,
         spent,
+        sadqaSpent,
         remaining: budget - spent,
       },
       breakdown,
@@ -834,4 +970,342 @@ export function useDashboardData(month: string): DashboardData {
       trends,
     };
   }, [state.transactions, state.monthlySettings, month]);
+}
+
+// ============================
+// Cycle-aware hooks
+// ============================
+
+export function useCycles(): BudgetCycle[] {
+  const { state } = useStore();
+  return state.cycles;
+}
+
+export function usePreferredMode(): CycleMode {
+  const { state } = useStore();
+  return state.preferredMode;
+}
+
+export function useActiveCycle(): BudgetCycle | null {
+  const { state } = useStore();
+  const now = new Date();
+  
+  // First check for explicitly active custom cycle
+  const activeCustom = state.cycles.find((c) => c.mode === "custom" && c.isActive);
+  if (activeCustom) return activeCustom;
+  
+  // For monthly mode, find cycle matching current month
+  const currentMonth = monthKey(now);
+  const monthlyCycle = state.cycles.find((c) => c.mode === "monthly" && c.month === currentMonth);
+  if (monthlyCycle) return monthlyCycle;
+  
+  // Fallback: most recent monthly cycle
+  const monthlyCycles = state.cycles.filter((c) => c.mode === "monthly").sort((a, b) => (b.month ?? "").localeCompare(a.month ?? ""));
+  return monthlyCycles[0] ?? null;
+}
+
+export function useCycle(cycleId: string): BudgetCycle | undefined {
+  const { state } = useStore();
+  return state.cycles.find((c) => c.id === cycleId);
+}
+
+function getCycleDateRange(cycle: BudgetCycle): { start: Date; end: Date | null } {
+  if (cycle.mode === "monthly" && cycle.month) {
+    const [year, month] = cycle.month.split("-").map(Number);
+    const start = new Date(year, month - 1, 1);
+    const end = new Date(year, month, 0, 23, 59, 59, 999);
+    return { start, end };
+  }
+  if (cycle.mode === "custom" && cycle.startDate) {
+    const start = new Date(cycle.startDate);
+    const end = cycle.endDate ? new Date(cycle.endDate) : null;
+    return { start, end };
+  }
+  return { start: new Date(), end: null };
+}
+
+function isTransactionInCycle(txDate: string, cycle: BudgetCycle): boolean {
+  const { start, end } = getCycleDateRange(cycle);
+  const tx = new Date(txDate);
+  if (tx < start) return false;
+  if (end && tx > end) return false;
+  return true;
+}
+
+export interface CycleTotals {
+  income: number;
+  budget: number;
+  sadqaGoal: number;
+  spent: number;
+  sadqaSpent: number;
+  remaining: number;
+  cycle: BudgetCycle;
+}
+
+export function useCycleTotals(cycleId: string): CycleTotals {
+  const { state } = useStore();
+  return useMemo(() => {
+    const cycle = state.cycles.find((c) => c.id === cycleId);
+    if (!cycle) {
+      return { income: 0, budget: 0, sadqaGoal: 0, spent: 0, sadqaSpent: 0, remaining: 0, cycle: null as any };
+    }
+    const cycleTxs = state.transactions.filter((t) => isTransactionInCycle(t.date, cycle));
+    const sadqaSpent = cycleTxs
+      .filter((t) => t.category === "Sadqa")
+      .reduce((sum, t) => sum + t.amount, 0);
+    const spent = cycleTxs
+      .filter((t) => t.category !== "Sadqa")
+      .reduce((sum, t) => sum + t.amount, 0);
+    return {
+      income: cycle.income,
+      budget: cycle.budget || cycle.income,
+      sadqaGoal: cycle.sadqaGoal,
+      spent,
+      sadqaSpent,
+      remaining: (cycle.budget || cycle.income) - spent,
+      cycle,
+    };
+  }, [state.transactions, state.cycles, cycleId]);
+}
+
+export function useCycleTransactions(cycleId: string): Transaction[] {
+  const { state } = useStore();
+  return useMemo(() => {
+    const cycle = state.cycles.find((c) => c.id === cycleId);
+    if (!cycle) return [];
+    return state.transactions
+      .filter((t) => isTransactionInCycle(t.date, cycle))
+      .sort((a, b) => (a.date < b.date ? 1 : -1));
+  }, [state.transactions, state.cycles, cycleId]);
+}
+
+export function useCycleCategoryBreakdown(cycleId: string): { category: Category; total: number; percent: number }[] {
+  const { state } = useStore();
+  return useMemo(() => {
+    const cycle = state.cycles.find((c) => c.id === cycleId);
+    if (!cycle) return [];
+    const cycleTxs = state.transactions.filter((t) => isTransactionInCycle(t.date, cycle));
+    const total = cycleTxs.reduce((s, t) => s + t.amount, 0);
+    const per = new Map<Category, number>();
+    for (const tx of cycleTxs) {
+      per.set(tx.category, (per.get(tx.category) ?? 0) + tx.amount);
+    }
+    return Array.from(per.entries())
+      .map(([category, value]) => ({
+        category,
+        total: value,
+        percent: total > 0 ? Math.round((value / total) * 100) : 0,
+      }))
+      .sort((a, b) => b.total - a.total);
+  }, [state.transactions, state.cycles, cycleId]);
+}
+
+export function useCyclePacingData(cycleId: string): PacingData {
+  const { state } = useStore();
+  return useMemo(() => {
+    const cycle = state.cycles.find((c) => c.id === cycleId);
+    const empty: PacingData = {
+      points: [],
+      budget: 0,
+      spentSoFar: 0,
+      daysElapsed: 0,
+      daysInMonth: 0,
+      paceDelta: null,
+      safeDailySpend: null,
+    };
+    if (!cycle) return empty;
+    
+    const budget = cycle.budget || cycle.income;
+    if (!budget) return empty;
+
+    const { start, end } = getCycleDateRange(cycle);
+    const cycleEnd = end ?? new Date();
+    const daysInPeriod = Math.ceil((cycleEnd.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+    const now = new Date();
+    const isPast = now > cycleEnd;
+    const daysElapsed = isPast ? daysInPeriod : Math.ceil((now.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+
+    const dailySpend = new Map<number, number>();
+    for (const tx of state.transactions) {
+      if (!isTransactionInCycle(tx.date, cycle)) continue;
+      if (tx.category === "Sadqa") continue;
+      const day = Math.min(daysInPeriod, Math.max(1, Math.ceil((new Date(tx.date).getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1));
+      dailySpend.set(day, (dailySpend.get(day) ?? 0) + tx.amount);
+    }
+
+    const cumByDay: number[] = new Array(daysInPeriod + 1).fill(0);
+    for (let day = 1; day <= daysInPeriod; day++) {
+      cumByDay[day] = cumByDay[day - 1] + (dailySpend.get(day) ?? 0);
+    }
+    const spentSoFar = cumByDay[daysElapsed];
+
+    const points: PacingPoint[] = [];
+    for (let day = 1; day <= daysInPeriod; day++) {
+      const ideal = Math.max(0, Math.round(budget * (1 - day / daysInPeriod)));
+      points.push({
+        day: String(day),
+        ideal,
+        remaining:
+          day <= daysElapsed
+            ? Math.max(0, Math.round(budget - cumByDay[day]))
+            : null,
+      });
+    }
+
+    if (!isPast && daysElapsed <= 0) {
+      return { ...empty, points, budget, daysInMonth: daysInPeriod };
+    }
+
+    const idealSpentSoFar = (budget / daysInPeriod) * daysElapsed;
+    const daysLeft = isPast ? 0 : daysInPeriod - daysElapsed + 1;
+    return {
+      points,
+      budget,
+      spentSoFar,
+      daysElapsed,
+      daysInMonth: daysInPeriod,
+      paceDelta: Math.round(idealSpentSoFar - spentSoFar),
+      safeDailySpend:
+        daysLeft > 0 ? Math.round(Math.max(0, budget - spentSoFar) / daysLeft) : null,
+    };
+  }, [state.transactions, state.cycles, cycleId]);
+}
+
+export function useCycleDailyTrends(cycleId: string): { day: string; spent: number }[] {
+  const { state } = useStore();
+  return useMemo(() => {
+    const cycle = state.cycles.find((c) => c.id === cycleId);
+    if (!cycle) return [];
+    const { start, end } = getCycleDateRange(cycle);
+    const cycleEnd = end ?? new Date();
+    const daysInPeriod = Math.ceil((cycleEnd.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+    
+    const cycleTxs = state.transactions
+      .filter((t) => isTransactionInCycle(t.date, cycle))
+      .filter((t) => t.category !== "Sadqa");
+    const byDay = new Map<number, number>();
+    for (const tx of cycleTxs) {
+      const dayIdx = Math.min(daysInPeriod, Math.max(1, Math.ceil((new Date(tx.date).getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1));
+      byDay.set(dayIdx, (byDay.get(dayIdx) ?? 0) + tx.amount);
+    }
+    const points = [];
+    for (let day = 1; day <= daysInPeriod; day++) {
+      points.push({ day: String(day), spent: byDay.get(day) ?? 0 });
+    }
+    return points;
+  }, [state.transactions, state.cycles, cycleId]);
+}
+
+export function useCycleDashboardData(cycleId: string): DashboardData {
+  const { state } = useStore();
+  return useMemo(() => {
+    const cycle = state.cycles.find((c) => c.id === cycleId);
+    if (!cycle) {
+      return {
+        totals: { income: 0, budget: 0, sadqaGoal: 0, spent: 0, sadqaSpent: 0, remaining: 0 },
+        breakdown: [],
+        pacing: { points: [], budget: 0, spentSoFar: 0, daysElapsed: 0, daysInMonth: 0, paceDelta: null, safeDailySpend: null },
+        trends: [],
+      };
+    }
+    const { start, end } = getCycleDateRange(cycle);
+    const cycleEnd = end ?? new Date();
+    const budget = cycle.budget || cycle.income;
+    const daysInPeriod = Math.ceil((cycleEnd.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+    const now = new Date();
+    const isPast = now > cycleEnd;
+    const daysElapsed = isPast ? daysInPeriod : Math.ceil((now.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+
+    const cycleTxs: Transaction[] = [];
+    const dailySpend = new Map<number, number>();
+    const byDay = new Map<number, number>();
+    const perCategory = new Map<Category, number>();
+
+    for (const tx of state.transactions) {
+      if (!isTransactionInCycle(tx.date, cycle)) continue;
+      cycleTxs.push(tx);
+
+      // For category breakdown (keep Sadqa visible)
+      perCategory.set(tx.category, (perCategory.get(tx.category) ?? 0) + tx.amount);
+
+      // For pacing & trends (exclude Sadqa)
+      if (tx.category !== "Sadqa") {
+        const dayIdx = Math.min(daysInPeriod, Math.max(1, Math.ceil((new Date(tx.date).getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1));
+        dailySpend.set(dayIdx, (dailySpend.get(dayIdx) ?? 0) + tx.amount);
+        byDay.set(dayIdx, (byDay.get(dayIdx) ?? 0) + tx.amount);
+      }
+    }
+
+    const sadqaSpent = cycleTxs
+      .filter((t) => t.category === "Sadqa")
+      .reduce((sum, t) => sum + t.amount, 0);
+    const spent = cycleTxs
+      .filter((t) => t.category !== "Sadqa")
+      .reduce((sum, t) => sum + t.amount, 0);
+    const totalByCategory = Array.from(perCategory.entries()).reduce((s, [, v]) => s + v, 0);
+    const breakdown = Array.from(perCategory.entries())
+      .map(([category, value]) => ({
+        category,
+        total: value,
+        percent: totalByCategory > 0 ? Math.round((value / totalByCategory) * 100) : 0,
+      }))
+      .sort((a, b) => b.total - a.total);
+
+    const cumByDay: number[] = new Array(daysInPeriod + 1).fill(0);
+    for (let day = 1; day <= daysInPeriod; day++) {
+      cumByDay[day] = cumByDay[day - 1] + (dailySpend.get(day) ?? 0);
+    }
+    const spentSoFar = cumByDay[daysElapsed];
+
+    const pacingPoints: PacingPoint[] = [];
+    for (let day = 1; day <= daysInPeriod; day++) {
+      const ideal = Math.max(0, Math.round(budget * (1 - day / daysInPeriod)));
+      pacingPoints.push({
+        day: String(day),
+        ideal,
+        remaining:
+          day <= daysElapsed
+            ? Math.max(0, Math.round(budget - cumByDay[day]))
+            : null,
+      });
+    }
+
+    let pacing: PacingData = {
+      points: pacingPoints,
+      budget,
+      spentSoFar,
+      daysElapsed,
+      daysInMonth: daysInPeriod,
+      paceDelta: null,
+      safeDailySpend: null,
+    };
+    if (!isPast && daysElapsed > 0) {
+      const idealSpentSoFar = (budget / daysInPeriod) * daysElapsed;
+      const daysLeft = isPast ? 0 : daysInPeriod - daysElapsed + 1;
+      pacing = {
+        ...pacing,
+        paceDelta: Math.round(idealSpentSoFar - spentSoFar),
+        safeDailySpend: daysLeft > 0 ? Math.round(Math.max(0, budget - spentSoFar) / daysLeft) : null,
+      };
+    }
+
+    const trends = [];
+    for (let day = 1; day <= daysInPeriod; day++) {
+      trends.push({ day: String(day), spent: byDay.get(day) ?? 0 });
+    }
+
+    return {
+      totals: {
+        income: cycle.income,
+        budget: budget,
+        sadqaGoal: cycle.sadqaGoal,
+        spent,
+        sadqaSpent,
+        remaining: budget - spent,
+      },
+      breakdown,
+      pacing,
+      trends,
+    };
+  }, [state.transactions, state.cycles, cycleId]);
 }

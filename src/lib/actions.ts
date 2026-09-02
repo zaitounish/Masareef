@@ -361,3 +361,197 @@ export async function deleteCategory(id: string) {
   await prisma.category.delete({ where: { id } });
   return { success: true };
 }
+
+// ============================
+// Budget Cycles
+// ============================
+
+export async function getBudgetCycles() {
+  const userId = await getUserId();
+
+  const cycles = await prisma.budgetCycle.findMany({
+    where: { userId },
+    orderBy: [
+      { isActive: "desc" },
+      { mode: "asc" },
+      { month: "desc" },
+      { startDate: "desc" },
+    ],
+  });
+  return cycles.map((c) => ({
+    id: c.id,
+    mode: c.mode as "monthly" | "custom",
+    month: c.month,
+    startDate: c.startDate?.toISOString(),
+    endDate: c.endDate?.toISOString(),
+    isActive: c.isActive,
+    income: c.income,
+    budget: c.budget,
+    sadqaGoal: c.sadqaGoal,
+  }));
+}
+
+export async function createBudgetCycle(data: {
+  mode: "monthly" | "custom";
+  month?: string;
+  startDate?: string;
+  endDate?: string;
+  income: number;
+  budget: number;
+  sadqaGoal: number;
+}) {
+  const userId = await getUserId();
+
+  // If creating a custom cycle, close any active custom cycle
+  if (data.mode === "custom") {
+    const activeCustom = await prisma.budgetCycle.findFirst({
+      where: { userId, mode: "custom", isActive: true },
+    });
+    if (activeCustom) {
+      await prisma.budgetCycle.update({
+        where: { id: activeCustom.id },
+        data: {
+          isActive: false,
+          endDate: data.startDate ? new Date(data.startDate) : new Date(),
+        },
+      });
+    }
+  }
+
+  const cycle = await prisma.budgetCycle.create({
+    data: {
+      userId,
+      mode: data.mode,
+      month: data.mode === "monthly" ? data.month : null,
+      startDate: data.startDate ? new Date(data.startDate) : null,
+      endDate: data.endDate ? new Date(data.endDate) : null,
+      isActive: data.mode === "custom",
+      income: data.income,
+      budget: data.budget,
+      sadqaGoal: data.sadqaGoal,
+    },
+  });
+  return {
+    id: cycle.id,
+    mode: cycle.mode as "monthly" | "custom",
+    month: cycle.month,
+    startDate: cycle.startDate?.toISOString(),
+    endDate: cycle.endDate?.toISOString(),
+    isActive: cycle.isActive,
+    income: cycle.income,
+    budget: cycle.budget,
+    sadqaGoal: cycle.sadqaGoal,
+  };
+}
+
+export async function updateBudgetCycle(
+  id: string,
+  patch: { income?: number; budget?: number; sadqaGoal?: number; endDate?: string; isActive?: boolean }
+) {
+  const userId = await getUserId();
+
+  const existing = await prisma.budgetCycle.findUnique({ where: { id } });
+  if (!existing || existing.userId !== userId) {
+    throw new Error("Not found or unauthorized");
+  }
+
+  // If setting isActive=true on a custom cycle, deactivate other custom cycles
+  if (patch.isActive === true && existing.mode === "custom") {
+    await prisma.budgetCycle.updateMany({
+      where: { userId, mode: "custom", isActive: true, NOT: { id } },
+      data: { isActive: false, endDate: patch.endDate ? new Date(patch.endDate) : new Date() },
+    });
+  }
+
+  const updated = await prisma.budgetCycle.update({
+    where: { id },
+    data: {
+      ...(patch.income !== undefined && { income: patch.income }),
+      ...(patch.budget !== undefined && { budget: patch.budget }),
+      ...(patch.sadqaGoal !== undefined && { sadqaGoal: patch.sadqaGoal }),
+      ...(patch.endDate !== undefined && { endDate: patch.endDate ? new Date(patch.endDate) : null }),
+      ...(patch.isActive !== undefined && { isActive: patch.isActive }),
+    },
+  });
+  return {
+    id: updated.id,
+    mode: updated.mode as "monthly" | "custom",
+    month: updated.month,
+    startDate: updated.startDate?.toISOString(),
+    endDate: updated.endDate?.toISOString(),
+    isActive: updated.isActive,
+    income: updated.income,
+    budget: updated.budget,
+    sadqaGoal: updated.sadqaGoal,
+  };
+}
+
+export async function setActiveCycle(id: string) {
+  const userId = await getUserId();
+
+  const cycle = await prisma.budgetCycle.findUnique({ where: { id } });
+  if (!cycle || cycle.userId !== userId) {
+    throw new Error("Not found or unauthorized");
+  }
+
+  if (cycle.mode === "custom") {
+    // Close previous active custom cycle
+    const prevActive = await prisma.budgetCycle.findFirst({
+      where: { userId, mode: "custom", isActive: true, NOT: { id } },
+    });
+    if (prevActive) {
+      await prisma.budgetCycle.update({
+        where: { id: prevActive.id },
+        data: { isActive: false, endDate: cycle.startDate ?? new Date() },
+      });
+    }
+  }
+
+  const updated = await prisma.budgetCycle.update({
+    where: { id },
+    data: { isActive: true },
+  });
+  return {
+    id: updated.id,
+    mode: updated.mode as "monthly" | "custom",
+    month: updated.month,
+    startDate: updated.startDate?.toISOString(),
+    endDate: updated.endDate?.toISOString(),
+    isActive: updated.isActive,
+    income: updated.income,
+    budget: updated.budget,
+    sadqaGoal: updated.sadqaGoal,
+  };
+}
+
+export async function migrateLegacySettings() {
+  const userId = await getUserId();
+
+  // Check if migration already done
+  const existingCycles = await prisma.budgetCycle.count({ where: { userId } });
+  if (existingCycles > 0) {
+    return { migrated: 0 };
+  }
+
+  const monthlySettings = await prisma.monthlySettings.findMany({
+    where: { userId },
+    orderBy: { month: "asc" },
+  });
+
+  let migrated = 0;
+  for (const s of monthlySettings) {
+    await prisma.budgetCycle.create({
+      data: {
+        userId,
+        mode: "monthly",
+        month: s.month,
+        income: s.income,
+        budget: s.budget,
+        sadqaGoal: s.sadqaGoal,
+        isActive: false,
+      },
+    });
+    migrated++;
+  }
+  return { migrated };
+}

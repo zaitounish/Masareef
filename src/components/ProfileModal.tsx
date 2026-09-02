@@ -75,7 +75,7 @@ export function ProfileModal({ isOpen, onClose }: ProfileModalProps) {
         role="dialog"
         aria-modal="true"
         aria-label="Profile"
-        className="fixed inset-x-4 bottom-0 top-auto z-50 max-w-md mx-auto rounded-t-2xl -translate-y-0 max-sm:rounded-t-2xl sm:top-1/2 sm:-translate-y-1/2 sm:bottom-auto sm:rounded-2xl sm:max-h-[90vh] sm:overflow-y-auto"
+        className="fixed inset-x-4 bottom-0 top-auto z-50 max-w-md mx-auto rounded-t-2xl -translate-y-0 max-sm:rounded-t-2xl sm:top-1/2 sm:-translate-y-1/2 sm:bottom-auto sm:rounded-2xl sm:max-h-[90vh] sm:overflow-y-auto bg-surface"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="pb-6 pt-4 flex items-center justify-between border-b border-outline-variant px-lg sm:pb-4 sm:pt-4">
@@ -89,7 +89,7 @@ export function ProfileModal({ isOpen, onClose }: ProfileModalProps) {
           </button>
         </div>
 
-        <div className="glass-card rounded-t-2xl p-lg flex flex-col gap-5 pb-safe">
+        <div className="glass-card p-lg flex flex-col gap-5 pb-safe">
           <div className="flex flex-col items-center gap-4">
             <div className="relative w-24 h-24">
               {avatarPreview ? (
@@ -123,6 +123,17 @@ export function ProfileModal({ isOpen, onClose }: ProfileModalProps) {
                 onChange={(e) => setDisplayName(e.target.value)}
                 className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
                 placeholder="Your name"
+              />
+            </div>
+            <div className="w-full">
+              <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
+                EMAIL
+              </label>
+              <input
+                type="email"
+                value={session?.user?.email || ""}
+                readOnly
+                className="w-full bg-surface-container-high/50 border border-outline-variant rounded-lg px-4 py-3 text-on-surface-variant focus:outline-none cursor-not-allowed"
               />
             </div>
           </div>

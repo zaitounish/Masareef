@@ -45,6 +45,8 @@ export interface AppState {
   transactions: Transaction[];
   goals: SavingsGoal[];
   monthlySettings: Record<string, MonthlySettings>;
+  cycles: BudgetCycle[];
+  preferredMode: CycleMode;
   groqKey: string;
   geminiKey: string;
   currency: string;
@@ -104,4 +106,26 @@ export function makeId(): string {
 
 export function emptyMonthlySettings(): MonthlySettings {
   return { income: 0, budget: 0, sadqaGoal: 0 };
+}
+
+export type CycleMode = "monthly" | "custom";
+
+export interface BudgetCycle {
+  id: string;
+  mode: CycleMode;
+  month?: string | null;       // YYYY-MM, monthly mode only
+  startDate?: string;   // ISO string, custom mode only
+  endDate?: string;     // ISO string or undefined (open-ended)
+  isActive: boolean;
+  income: number;
+  budget: number;
+  sadqaGoal: number;
+}
+
+export function formatDate(isoString: string): string {
+  const date = new Date(isoString);
+  const day = date.getDate().toString().padStart(2, "0");
+  const month = (date.getMonth() + 1).toString().padStart(2, "0");
+  const year = date.getFullYear();
+  return `${day}/${month}/${year}`;
 }

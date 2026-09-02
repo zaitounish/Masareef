@@ -63,7 +63,7 @@ export function EditTransactionModal({ transaction, onClose }: EditTransactionMo
         role="dialog"
         aria-modal="true"
         aria-label="Edit transaction"
-        className="fixed inset-x-4 bottom-0 top-auto z-50 max-w-md mx-auto rounded-t-2xl -translate-y-0 max-sm:rounded-t-2xl sm:top-1/2 sm:-translate-y-1/2 sm:bottom-auto sm:rounded-2xl sm:max-h-[90vh] sm:overflow-y-auto"
+        className="fixed inset-x-4 bottom-0 top-auto z-50 max-w-md mx-auto rounded-t-2xl -translate-y-0 max-sm:rounded-t-2xl sm:top-1/2 sm:-translate-y-1/2 sm:bottom-auto sm:rounded-2xl sm:max-h-[90vh] sm:overflow-y-auto bg-surface"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="pb-6 pt-4 flex items-center justify-between border-b border-outline-variant px-lg sm:pb-4 sm:pt-4">
@@ -114,7 +114,7 @@ export function EditTransactionModal({ transaction, onClose }: EditTransactionMo
                 <input
                   type="date"
                   value={date.split('T')[0]}
-                  onChange={(e) => setDate(new Date(e.target.value).toISOString())}
+                  onChange={(e) => setDate(new Date(e.target.value + 'T12:00:00').toISOString())}
                   className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-3 py-3 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
                 />
               </div>

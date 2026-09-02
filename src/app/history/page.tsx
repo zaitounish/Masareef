@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { useStore, useTransactionsForMonth } from "@/lib/store";
+import { useStore, useTransactionsForMonth, useCycles, useActiveCycle, useCycleTransactions } from "@/lib/store";
 import {
   CATEGORY_COLORS,
   Category,
@@ -9,6 +9,8 @@ import {
   formatAmount,
   monthKey,
   monthLabel,
+  BudgetCycle,
+  formatDate,
 } from "@/lib/types";
 import { EditTransactionModal } from "@/components/EditTransactionModal";
 import type { Transaction } from "@/lib/types";
@@ -28,16 +30,20 @@ function formatDateTime(iso: string): string {
 
 export default function HistoryPage() {
   const { state, deleteTransaction } = useStore();
-  const [selectedMonth, setSelectedMonth] = useState(() => monthKey(new Date()));
+  const cycles = useCycles();
+  const activeCycle = useActiveCycle();
+  const [selectedCycleId, setSelectedCycleId] = useState<string | null>(() => activeCycle?.id ?? null);
   const [filter, setFilter] = useState<"All" | Category>("All");
   const [search, setSearch] = useState("");
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
 
+  const cycleId = selectedCycleId ?? activeCycle?.id ?? "";
+  const transactions = useCycleTransactions(cycleId);
+  const selectedCycle = cycles.find((c: BudgetCycle) => c.id === cycleId);
+
   // Determine which categories to show in filter chips
   const filterCategories =
     state.categories.length > 0 ? state.categories : DEFAULT_CATEGORIES;
-
-  const transactions = useTransactionsForMonth(selectedMonth);
 
   const filtered = useMemo(() => {
     let result =
@@ -65,7 +71,11 @@ export default function HistoryPage() {
             History
           </h2>
           <p className="font-body-sm text-body-sm text-on-surface-variant">
-            {monthLabel(selectedMonth)} · {filtered.length} transaction{filtered.length === 1 ? "" : "s"} ·{" "}
+            {selectedCycle && selectedCycle.mode === "monthly" 
+              ? monthLabel(selectedCycle.month!)
+              : selectedCycle && selectedCycle.mode === "custom"
+                ? `${formatDate(selectedCycle.startDate!)} – ${selectedCycle.endDate ? formatDate(selectedCycle.endDate) : "Ongoing"}`
+                : "No cycle selected"} · {filtered.length} transaction{filtered.length === 1 ? "" : "s"} ·{" "}
             <span className="text-on-surface font-medium">{formatAmount(total)} {state.currency}</span>
           </p>
           {/* Search */}
@@ -83,16 +93,22 @@ export default function HistoryPage() {
           </div>
         </section>
 
-        {/* Month + Filter Chips */}
+        {/* Cycle Selector + Filter Chips */}
         <section className="flex flex-col gap-sm">
-          <input
-            type="month"
-            value={selectedMonth}
-            onChange={(e) => {
-              if (e.target.value) setSelectedMonth(e.target.value);
-            }}
+          <select
+            value={cycleId ?? ""}
+            onChange={(e) => e.target.value && setSelectedCycleId(e.target.value)}
             className="w-fit bg-surface-container border border-outline-variant rounded-lg px-3 py-1 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
-          />
+          >
+            {cycles.map((cycle: BudgetCycle) => (
+              <option key={cycle.id} value={cycle.id}>
+                {cycle.mode === "monthly" 
+                  ? monthLabel(cycle.month!)
+                  : `${formatDate(cycle.startDate!)} – ${cycle.endDate ? formatDate(cycle.endDate) : "Ongoing"}`}
+                {cycle.isActive && " (Active)"}
+              </option>
+            ))}
+          </select>
           <div className="flex gap-sm overflow-x-auto scrollbar-hide py-1 -mx-container-padding px-container-padding">
             {filterCategories.map((cat) => {
               const active = filter === cat || cat === "All";
