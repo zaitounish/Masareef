@@ -14,12 +14,14 @@ type ExtendedUser = User & { currency?: string };
 // being baked into the Vercel bundle.
 export function getAuthOptions() {
   const isDev = process.env.NODE_ENV === "development";
+  const allowDevSignIn = isDev && process.env.ALLOW_DEV_SIGNIN === "1";
 
   return {
     adapter: PrismaAdapter(prisma),
     providers: [
       // Dev-only: sign in with any email (no password, no email send)
-      ...(isDev
+      // Extra ALLOW_DEV_SIGNIN gate so a mis-set NODE_ENV in prod can't create arbitrary accounts.
+      ...(allowDevSignIn
         ? [
             CredentialsProvider({
               id: "dev-sign-in",
@@ -29,22 +31,32 @@ export function getAuthOptions() {
               },
 async authorize(credentials) {
                     if (!credentials?.email) return null;
-                    const email = credentials.email as string;
+                    const email = String(credentials.email).trim().toLowerCase();
+                    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
                     let user = await prisma.user.findUnique({ where: { email } });
                     if (!user) {
-                      user = await prisma.user.create({
-                        data: {
-                          email,
-                          name: email.split("@")[0],
-                          categories: {
-                            create: DEFAULT_CATEGORIES.map((name, index) => ({
-                              name,
-                              isDefault: true,
-                              order: index,
-                            })),
+                      const base = email.split("@")[0] || "dev";
+                      try {
+                        user = await prisma.user.create({
+                          data: {
+                            email,
+                            name: base.slice(0, 100),
+                            categories: {
+                              create: DEFAULT_CATEGORIES.map((name, index) => ({
+                                name,
+                                isDefault: true,
+                                order: index,
+                              })),
+                            },
                           },
-                        },
-                      });
+                        });
+                      } catch (err: unknown) {
+                        // Parallel dev logins race on unique email — re-read instead of 500
+                        if (typeof err === "object" && err !== null && "code" in err && (err as { code: string }).code === "P2002") {
+                          user = await prisma.user.findUnique({ where: { email } });
+                          if (!user) return null;
+                        } else throw err;
+                      }
                     }
                     return { id: user.id, email: user.email, name: user.name, image: user.image, currency: user.currency };
                   },

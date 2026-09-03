@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { validateSchema, categorySchema } from "@/lib/validation";
+import { z } from "zod";
+
+const categoryPatchSchema = categorySchema.partial().extend({
+  isDefault: z.boolean().optional(),
+});
 
 export const runtime = "nodejs";
 
@@ -19,8 +25,17 @@ export async function PATCH(
   try {
     const userId = await requireAuth();
     const { id } = await params;
-    const body = await req.json();
-    const { name, color, isDefault } = body;
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
+    const validation = validateSchema(categoryPatchSchema, body);
+    if (!validation.success) {
+      return NextResponse.json({ error: validation.error }, { status: 400 });
+    }
+    const { name, color, isDefault } = validation.data;
 
     const category = await prisma.category.findFirst({
       where: { id, userId },
@@ -50,7 +65,13 @@ export async function PATCH(
         color: color !== undefined ? color : category.color,
         isDefault: isDefault !== undefined ? isDefault : category.isDefault,
       },
+    }).catch((err: { code?: string }) => {
+      if (err?.code === "P2002") return null;
+      throw err;
     });
+    if (!updated) {
+      return NextResponse.json({ error: "Category name already exists" }, { status: 409 });
+    }
 
     return NextResponse.json(updated);
   } catch (err) {

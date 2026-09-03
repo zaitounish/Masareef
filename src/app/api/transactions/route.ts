@@ -27,6 +27,9 @@ export async function GET(req: Request) {
     const where: { userId: string; date?: { gte: Date; lt: Date } } = { userId };
 
     if (month) {
+      if (!/^\d{4}-\d{2}$/.test(month)) {
+        return NextResponse.json({ error: "Invalid month format, expected YYYY-MM" }, { status: 400 });
+      }
       const year = Number(month.slice(0, 4));
       const monthNum = Number(month.slice(5, 7)) - 1;
       const start = new Date(year, monthNum, 1);
@@ -66,7 +69,12 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const userId = await requireAuth();
-    const body = await req.json();
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
 
     const validation = validateSchema(transactionSchema, body);
     if (!validation.success) {

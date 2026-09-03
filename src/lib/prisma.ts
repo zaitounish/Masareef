@@ -10,19 +10,19 @@ function createPrismaClient() {
   // Always use DIRECT_URL (port 5432) for runtime to avoid pgBouncer prepared-statement issues.
   // pgBouncer in transaction mode (port 6543) does not support prepared statements, which
   // Prisma uses. The DIRECT_URL bypasses pgBouncer and connects directly to Postgres.
-  const connectionString =
-    process.env.DIRECT_URL;
+  const connectionString = process.env.DIRECT_URL;
+  if (!connectionString) {
+    throw new Error("Missing DIRECT_URL (see .env.example) — cannot create Prisma client");
+  }
 
   const pool = new pg.Pool({
     connectionString,
-    // Supabase requires SSL for direct connections
-    ssl:
-      process.env.NODE_ENV === "production"
-        ? { rejectUnauthorized: false }
-        : false,
-    // Larger pool for serverless cold starts - DIRECT_URL bypasses pgBouncer
-    // so we need our own pool. 10 connections handles burst traffic.
-    max: 10,
+    // Supabase requires SSL for remote hosts (not just production builds)
+    ssl: /localhost|127\.0\.0\.1/.test(connectionString)
+      ? false
+      : { rejectUnauthorized: false },
+    // Small pool for serverless — direct 5432 exhausts Supabase limits under burst.
+    max: 5,
     // Longer idle timeout prevents connection churn on cold starts
     idleTimeoutMillis: 60_000,
     connectionTimeoutMillis: 10_000,
@@ -33,7 +33,7 @@ function createPrismaClient() {
   const adapter = new PrismaPg(pool);
   return new PrismaClient({
     adapter,
-    log: process.env.NODE_ENV === "development" ? ["query", "error", "warn"] : ["error"],
+    log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
   });
 }
 

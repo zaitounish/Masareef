@@ -445,10 +445,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   // Persist to localStorage ONLY after at least one fully-successful server sync,
   // so failed loads can never overwrite a good backup with empty state.
+  // Never persist API keys — they stay in memory/server only (XSS would steal them).
   useEffect(() => {
     if (loaded && hasSyncedOnce.current) {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        const { groqKey: _groqOmitted, geminiKey: _geminiOmitted, ...safe } = state;
+        void _groqOmitted;
+        void _geminiOmitted;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(safe));
       } catch {}
     }
   }, [state, loaded]);
@@ -1055,7 +1059,7 @@ export function useCycleTotals(cycleId: string): CycleTotals {
   return useMemo(() => {
     const cycle = state.cycles.find((c) => c.id === cycleId);
     if (!cycle) {
-      return { income: 0, budget: 0, sadqaGoal: 0, spent: 0, sadqaSpent: 0, remaining: 0, cycle: null as any };
+      return { income: 0, budget: 0, sadqaGoal: 0, spent: 0, sadqaSpent: 0, remaining: 0, cycle: null as unknown as BudgetCycle };
     }
     const cycleTxs = state.transactions.filter((t) => isTransactionInCycle(t.date, cycle));
     const sadqaSpent = cycleTxs

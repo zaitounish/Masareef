@@ -114,6 +114,8 @@ export default function AddExpensePage() {
 
   const handleSave = async () => {
     if (!expenseData) return;
+    if (!Number.isFinite(expenseData.Amount) || expenseData.Amount <= 0) return;
+    if (!expenseData.Date || Number.isNaN(new Date(expenseData.Date).getTime())) return;
     const result = await addTransaction({
       date: expenseData.Date,
       amount: expenseData.Amount,
@@ -362,10 +364,13 @@ export default function AddExpensePage() {
               </label>
               <input
                 type="date"
-                value={expenseData.Date.split('T')[0]}
-                onChange={(e) =>
-                  setExpenseData({ ...expenseData, Date: new Date(e.target.value).toISOString() })
-                }
+                value={expenseData.Date?.includes("T") ? expenseData.Date.split('T')[0] : ""}
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  const d = new Date(e.target.value + "T12:00:00");
+                  if (Number.isNaN(d.getTime())) return;
+                  setExpenseData({ ...expenseData, Date: d.toISOString() });
+                }}
                 className="w-full bg-surface border border-outline-variant rounded-lg px-4 py-3 font-body-sm text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
               />
             </div>

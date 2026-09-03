@@ -3,6 +3,18 @@
 import { auth } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { serializeTransaction, serializeSettings, serializeGoal } from "./serializers";
+import {
+  validateSchema,
+  transactionSchema,
+  categorySchema,
+  goalSchema,
+  monthlySettingsSchema,
+  apiKeySchema,
+} from "./validation";
+import { z } from "zod";
+
+const ALLOWED_CURRENCIES = ["EGP", "USD", "EUR", "SAR", "AED", "ALL", "GBP"];
+const MONTH_RE = /^\d{4}-\d{2}$/;
 
 async function getUserId(): Promise<string> {
   const session = await auth();
@@ -20,6 +32,7 @@ export async function getTransactions(month?: string) {
   const where: { userId: string; date?: { gte: Date; lt: Date } } = { userId };
 
   if (month) {
+    if (!MONTH_RE.test(month)) throw new Error("Invalid month format, expected YYYY-MM");
     const year = Number(month.slice(0, 4));
     const monthNum = Number(month.slice(5, 7)) - 1;
     const start = new Date(year, monthNum, 1);
@@ -42,14 +55,16 @@ export async function createTransaction(data: {
   category: string;
 }) {
   const userId = await getUserId();
+  const validation = validateSchema(transactionSchema, data);
+  if (!validation.success) throw new Error(validation.error);
 
   const transaction = await prisma.transaction.create({
     data: {
       userId,
-      date: new Date(data.date),
-      amount: data.amount,
-      description: data.description,
-      category: data.category,
+      date: new Date(validation.data.date),
+      amount: validation.data.amount,
+      description: validation.data.description,
+      category: validation.data.category,
     },
   });
 
@@ -59,8 +74,8 @@ export async function createTransaction(data: {
 export async function deleteTransaction(id: string) {
   const userId = await getUserId();
 
-  const existing = await prisma.transaction.findUnique({ where: { id } });
-  if (!existing || existing.userId !== userId) {
+  const existing = await prisma.transaction.findFirst({ where: { id, userId } });
+  if (!existing) {
     throw new Error("Not found or unauthorized");
   }
 
@@ -73,19 +88,21 @@ export async function updateTransaction(
   data: { date?: string; amount?: number; description?: string; category?: string }
 ) {
   const userId = await getUserId();
+  const validation = validateSchema(transactionSchema.partial(), data);
+  if (!validation.success) throw new Error(validation.error);
 
-  const existing = await prisma.transaction.findUnique({ where: { id } });
-  if (!existing || existing.userId !== userId) {
+  const existing = await prisma.transaction.findFirst({ where: { id, userId } });
+  if (!existing) {
     throw new Error("Not found or unauthorized");
   }
 
   const updated = await prisma.transaction.update({
     where: { id },
     data: {
-      ...(data.date !== undefined && { date: new Date(data.date) }),
-      ...(data.amount !== undefined && { amount: data.amount }),
-      ...(data.description !== undefined && { description: data.description }),
-      ...(data.category !== undefined && { category: data.category }),
+      ...(validation.data.date !== undefined && { date: new Date(validation.data.date) }),
+      ...(validation.data.amount !== undefined && { amount: validation.data.amount }),
+      ...(validation.data.description !== undefined && { description: validation.data.description }),
+      ...(validation.data.category !== undefined && { category: validation.data.category }),
     },
   });
 
@@ -120,20 +137,22 @@ export async function upsertMonthlySettings(data: {
   sadqaGoal?: number;
 }) {
   const userId = await getUserId();
+  const validation = validateSchema(monthlySettingsSchema, data);
+  if (!validation.success) throw new Error(validation.error);
 
   const settings = await prisma.monthlySettings.upsert({
-    where: { userId_month: { userId, month: data.month } },
+    where: { userId_month: { userId, month: validation.data.month } },
     update: {
-      income: data.income,
-      budget: data.budget ?? data.income,
-      sadqaGoal: data.sadqaGoal ?? 0,
+      income: validation.data.income,
+      budget: validation.data.budget ?? validation.data.income,
+      sadqaGoal: validation.data.sadqaGoal ?? 0,
     },
     create: {
       userId,
-      month: data.month,
-      income: data.income,
-      budget: data.budget ?? data.income,
-      sadqaGoal: data.sadqaGoal ?? 0,
+      month: validation.data.month,
+      income: validation.data.income,
+      budget: validation.data.budget ?? validation.data.income,
+      sadqaGoal: validation.data.sadqaGoal ?? 0,
     },
   });
 
@@ -161,14 +180,16 @@ export async function createGoal(data: {
   targetDate?: string;
 }) {
   const userId = await getUserId();
+  const validation = validateSchema(goalSchema, data);
+  if (!validation.success) throw new Error(validation.error);
 
   const goal = await prisma.goal.create({
     data: {
       userId,
-      title: data.title,
-      targetAmount: data.targetAmount,
+      title: validation.data.title,
+      targetAmount: validation.data.targetAmount,
       currentAmount: 0,
-      ...(data.targetDate && { targetDate: new Date(data.targetDate) }),
+      ...(validation.data.targetDate && { targetDate: new Date(validation.data.targetDate) }),
     },
   });
 
@@ -180,17 +201,26 @@ export async function updateGoal(
   patch: { title?: string; targetAmount?: number; currentAmount?: number; targetDate?: string }
 ) {
   const userId = await getUserId();
+  const patchSchema = goalSchema.partial().extend({
+    currentAmount: z.number().nonnegative().optional(),
+  });
+  const validation = validateSchema(patchSchema, patch);
+  if (!validation.success) throw new Error(validation.error);
 
-  const existing = await prisma.goal.findUnique({ where: { id } });
-  if (!existing || existing.userId !== userId) {
+  const existing = await prisma.goal.findFirst({ where: { id, userId } });
+  if (!existing) {
     throw new Error("Not found or unauthorized");
   }
 
   const goal = await prisma.goal.update({
     where: { id },
     data: {
-      ...patch,
-      ...(patch.targetDate && { targetDate: new Date(patch.targetDate) }),
+      ...(validation.data.title !== undefined && { title: validation.data.title }),
+      ...(validation.data.targetAmount !== undefined && { targetAmount: validation.data.targetAmount }),
+      ...(validation.data.currentAmount !== undefined && { currentAmount: validation.data.currentAmount }),
+      ...(validation.data.targetDate !== undefined && {
+        targetDate: validation.data.targetDate ? new Date(validation.data.targetDate) : null,
+      }),
     },
   });
 
@@ -200,8 +230,8 @@ export async function updateGoal(
 export async function deleteGoal(id: string) {
   const userId = await getUserId();
 
-  const existing = await prisma.goal.findUnique({ where: { id } });
-  if (!existing || existing.userId !== userId) {
+  const existing = await prisma.goal.findFirst({ where: { id, userId } });
+  if (!existing) {
     throw new Error("Not found or unauthorized");
   }
 
@@ -224,9 +254,11 @@ export async function getGroqKey(): Promise<string> {
 
 export async function updateGroqKey(key: string) {
   const userId = await getUserId();
+  const validation = validateSchema(apiKeySchema, { key });
+  if (!validation.success) throw new Error(validation.error);
   await prisma.user.update({
     where: { id: userId },
-    data: { groqKey: key },
+    data: { groqKey: validation.data.key },
   });
   return { success: true };
 }
@@ -246,9 +278,11 @@ export async function getGeminiKey(): Promise<string> {
 
 export async function updateGeminiKey(key: string) {
   const userId = await getUserId();
+  const validation = validateSchema(apiKeySchema, { key });
+  if (!validation.success) throw new Error(validation.error);
   await prisma.user.update({
     where: { id: userId },
-    data: { geminiKey: key },
+    data: { geminiKey: validation.data.key },
   });
   return { success: true };
 }
@@ -270,6 +304,7 @@ export async function getCurrency(): Promise<string> {
 
 export async function updateCurrency(currency: string) {
   const userId = await getUserId();
+  if (!ALLOWED_CURRENCIES.includes(currency)) throw new Error("Unsupported currency");
   await prisma.user.update({
     where: { id: userId },
     data: { currency },
@@ -279,15 +314,24 @@ export async function updateCurrency(currency: string) {
 
 export async function updateUserDisplayName(name: string) {
   const userId = await getUserId();
+  const clean = name.trim().slice(0, 100);
+  if (!clean) throw new Error("Name must not be empty");
   await prisma.user.update({
     where: { id: userId },
-    data: { name },
+    data: { name: clean },
   });
   return { success: true };
 }
 
 export async function updateUserImage(image: string) {
   const userId = await getUserId();
+  // 2MB data-URL guard (server-side, client check is bypassable)
+  if (typeof image !== "string" || image.length > 2_800_000) {
+    throw new Error("Image too large (max ~2MB)");
+  }
+  if (image && !/^data:image\/(png|jpeg|webp);base64,/.test(image)) {
+    throw new Error("Unsupported image format");
+  }
   await prisma.user.update({
     where: { id: userId },
     data: { image },
@@ -310,16 +354,25 @@ export async function getCategories() {
 
 export async function createCategory(data: { name: string; color?: string }) {
   const userId = await getUserId();
-  const category = await prisma.category.create({
-    data: {
-      userId,
-      name: data.name,
-      color: data.color || "#908fa0",
-      isDefault: false,
-      order: 0,
-    },
-  });
-  return category;
+  const validation = validateSchema(categorySchema, data);
+  if (!validation.success) throw new Error(validation.error);
+  try {
+    const category = await prisma.category.create({
+      data: {
+        userId,
+        name: validation.data.name,
+        color: validation.data.color || "#908fa0",
+        isDefault: false,
+        order: 0,
+      },
+    });
+    return category;
+  } catch (err: unknown) {
+    if (typeof err === "object" && err !== null && "code" in err && (err as { code: string }).code === "P2002") {
+      throw new Error("Category already exists");
+    }
+    throw err;
+  }
 }
 
 export async function updateCategory(
@@ -327,12 +380,17 @@ export async function updateCategory(
   data: { name?: string; color?: string; isDefault?: boolean }
 ) {
   const userId = await getUserId();
+  const patchSchema = categorySchema.partial().extend({
+    isDefault: z.boolean().optional(),
+  });
+  const validation = validateSchema(patchSchema, data);
+  if (!validation.success) throw new Error(validation.error);
 
   // Prevent removing the last default category
   const category = await prisma.category.findFirst({ where: { id, userId } });
   if (!category) throw new Error("Category not found");
 
-  if (data.isDefault === false && category.isDefault) {
+  if (validation.data.isDefault === false && category.isDefault) {
     const defaultCount = await prisma.category.count({
       where: { userId, isDefault: true },
     });
@@ -341,14 +399,29 @@ export async function updateCategory(
     }
   }
 
-  return await prisma.category.update({
-    where: { id },
-    data: {
-      name: data.name ?? category.name,
-      color: data.color ?? category.color,
-      isDefault: data.isDefault ?? category.isDefault,
-    },
-  });
+  // Block rename while in use (prevents orphan Transaction.category strings)
+  if (validation.data.name && validation.data.name !== category.name) {
+    const inUse = await prisma.transaction.count({ where: { userId, category: category.name } });
+    if (inUse > 0) {
+      throw new Error(`Category is in use by ${inUse} transaction(s)`);
+    }
+  }
+
+  try {
+    return await prisma.category.update({
+      where: { id },
+      data: {
+        name: validation.data.name ?? category.name,
+        color: validation.data.color ?? category.color,
+        isDefault: validation.data.isDefault ?? category.isDefault,
+      },
+    });
+  } catch (err: unknown) {
+    if (typeof err === "object" && err !== null && "code" in err && (err as { code: string }).code === "P2002") {
+      throw new Error("Category name already exists");
+    }
+    throw err;
+  }
 }
 
 export async function deleteCategory(id: string) {
@@ -365,6 +438,12 @@ export async function deleteCategory(id: string) {
     if (defaultCount <= 1) {
       throw new Error("Cannot delete the only default category");
     }
+  }
+
+  // Block delete while in use (prevents orphan Transaction.category strings)
+  const inUse = await prisma.transaction.count({ where: { userId, category: category.name } });
+  if (inUse > 0) {
+    throw new Error(`Category is in use by ${inUse} transaction(s)`);
   }
 
   await prisma.category.delete({ where: { id } });
@@ -411,34 +490,46 @@ export async function createBudgetCycle(data: {
 }) {
   const userId = await getUserId();
 
-  // If creating a custom cycle, close any active custom cycle
-  if (data.mode === "custom") {
-    const activeCustom = await prisma.budgetCycle.findFirst({
-      where: { userId, mode: "custom", isActive: true },
-    });
-    if (activeCustom) {
-      await prisma.budgetCycle.update({
-        where: { id: activeCustom.id },
-        data: {
-          isActive: false,
-          endDate: data.startDate ? new Date(data.startDate) : new Date(),
-        },
-      });
-    }
+  if (data.mode !== "monthly" && data.mode !== "custom") throw new Error("Invalid mode");
+  for (const [k, v] of [["income", data.income], ["budget", data.budget], ["sadqaGoal", data.sadqaGoal]] as const) {
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw new Error(`Invalid ${k}`);
+  }
+  if (data.mode === "monthly") {
+    if (!data.month || !MONTH_RE.test(data.month)) throw new Error("Invalid month, expected YYYY-MM");
+  } else {
+    if (!data.startDate || Number.isNaN(new Date(data.startDate).getTime())) throw new Error("Invalid startDate");
+    if (data.endDate && Number.isNaN(new Date(data.endDate).getTime())) throw new Error("Invalid endDate");
+    if (data.endDate && new Date(data.endDate) < new Date(data.startDate)) throw new Error("endDate must be >= startDate");
   }
 
-  const cycle = await prisma.budgetCycle.create({
-    data: {
-      userId,
-      mode: data.mode,
-      month: data.mode === "monthly" ? data.month : null,
-      startDate: data.startDate ? new Date(data.startDate) : null,
-      endDate: data.endDate ? new Date(data.endDate) : null,
-      isActive: data.mode === "custom",
-      income: data.income,
-      budget: data.budget,
-      sadqaGoal: data.sadqaGoal,
-    },
+  const start = data.startDate ? new Date(data.startDate) : null;
+
+  const cycle = await prisma.$transaction(async (tx) => {
+    // If creating a custom cycle, close any active custom cycle atomically
+    if (data.mode === "custom") {
+      const activeCustom = await tx.budgetCycle.findFirst({
+        where: { userId, mode: "custom", isActive: true },
+      });
+      if (activeCustom) {
+        await tx.budgetCycle.update({
+          where: { id: activeCustom.id },
+          data: { isActive: false, endDate: start ?? new Date() },
+        });
+      }
+    }
+    return tx.budgetCycle.create({
+      data: {
+        userId,
+        mode: data.mode,
+        month: data.mode === "monthly" ? data.month : null,
+        startDate: data.startDate ? new Date(data.startDate) : null,
+        endDate: data.endDate ? new Date(data.endDate) : null,
+        isActive: data.mode === "custom",
+        income: data.income,
+        budget: data.budget,
+        sadqaGoal: data.sadqaGoal,
+      },
+    });
   });
   return {
     id: cycle.id,
@@ -459,28 +550,37 @@ export async function updateBudgetCycle(
 ) {
   const userId = await getUserId();
 
-  const existing = await prisma.budgetCycle.findUnique({ where: { id } });
-  if (!existing || existing.userId !== userId) {
+  const existing = await prisma.budgetCycle.findFirst({ where: { id, userId } });
+  if (!existing) {
     throw new Error("Not found or unauthorized");
   }
-
-  // If setting isActive=true on a custom cycle, deactivate other custom cycles
-  if (patch.isActive === true && existing.mode === "custom") {
-    await prisma.budgetCycle.updateMany({
-      where: { userId, mode: "custom", isActive: true, NOT: { id } },
-      data: { isActive: false, endDate: patch.endDate ? new Date(patch.endDate) : new Date() },
-    });
+  for (const [k, v] of Object.entries(patch)) {
+    if ((k === "income" || k === "budget" || k === "sadqaGoal") && (typeof v !== "number" || !Number.isFinite(v) || (v as number) < 0)) {
+      throw new Error(`Invalid ${k}`);
+    }
+  }
+  if (patch.endDate !== undefined && patch.endDate && Number.isNaN(new Date(patch.endDate).getTime())) {
+    throw new Error("Invalid endDate");
   }
 
-  const updated = await prisma.budgetCycle.update({
-    where: { id },
-    data: {
-      ...(patch.income !== undefined && { income: patch.income }),
-      ...(patch.budget !== undefined && { budget: patch.budget }),
-      ...(patch.sadqaGoal !== undefined && { sadqaGoal: patch.sadqaGoal }),
-      ...(patch.endDate !== undefined && { endDate: patch.endDate ? new Date(patch.endDate) : null }),
-      ...(patch.isActive !== undefined && { isActive: patch.isActive }),
-    },
+  const updated = await prisma.$transaction(async (tx) => {
+    // If setting isActive=true on a custom cycle, deactivate other custom cycles atomically
+    if (patch.isActive === true && existing.mode === "custom") {
+      await tx.budgetCycle.updateMany({
+        where: { userId, mode: "custom", isActive: true, NOT: { id } },
+        data: { isActive: false, endDate: patch.endDate ? new Date(patch.endDate) : new Date() },
+      });
+    }
+    return tx.budgetCycle.update({
+      where: { id },
+      data: {
+        ...(patch.income !== undefined && { income: patch.income }),
+        ...(patch.budget !== undefined && { budget: patch.budget }),
+        ...(patch.sadqaGoal !== undefined && { sadqaGoal: patch.sadqaGoal }),
+        ...(patch.endDate !== undefined && { endDate: patch.endDate ? new Date(patch.endDate) : null }),
+        ...(patch.isActive !== undefined && { isActive: patch.isActive }),
+      },
+    });
   });
   return {
     id: updated.id,
@@ -498,27 +598,25 @@ export async function updateBudgetCycle(
 export async function setActiveCycle(id: string) {
   const userId = await getUserId();
 
-  const cycle = await prisma.budgetCycle.findUnique({ where: { id } });
-  if (!cycle || cycle.userId !== userId) {
+  const cycle = await prisma.budgetCycle.findFirst({ where: { id, userId } });
+  if (!cycle) {
     throw new Error("Not found or unauthorized");
   }
 
-  if (cycle.mode === "custom") {
-    // Close previous active custom cycle
-    const prevActive = await prisma.budgetCycle.findFirst({
-      where: { userId, mode: "custom", isActive: true, NOT: { id } },
-    });
-    if (prevActive) {
-      await prisma.budgetCycle.update({
-        where: { id: prevActive.id },
-        data: { isActive: false, endDate: cycle.startDate ?? new Date() },
+  const updated = await prisma.$transaction(async (tx) => {
+    if (cycle.mode === "custom") {
+      // Close previous active custom cycle atomically
+      const prevActive = await tx.budgetCycle.findFirst({
+        where: { userId, mode: "custom", isActive: true, NOT: { id } },
       });
+      if (prevActive) {
+        await tx.budgetCycle.update({
+          where: { id: prevActive.id },
+          data: { isActive: false, endDate: cycle.startDate ?? new Date() },
+        });
+      }
     }
-  }
-
-  const updated = await prisma.budgetCycle.update({
-    where: { id },
-    data: { isActive: true },
+    return tx.budgetCycle.update({ where: { id }, data: { isActive: true } });
   });
   return {
     id: updated.id,
@@ -536,21 +634,21 @@ export async function setActiveCycle(id: string) {
 export async function migrateLegacySettings() {
   const userId = await getUserId();
 
-  // Check if migration already done
-  const existingCycles = await prisma.budgetCycle.count({ where: { userId } });
-  if (existingCycles > 0) {
-    return { migrated: 0 };
-  }
+  return prisma.$transaction(async (tx) => {
+    // Check if migration already done (inside tx to prevent double-migration races)
+    const existingCycles = await tx.budgetCycle.count({ where: { userId } });
+    if (existingCycles > 0) {
+      return { migrated: 0 };
+    }
 
-  const monthlySettings = await prisma.monthlySettings.findMany({
-    where: { userId },
-    orderBy: { month: "asc" },
-  });
+    const monthlySettings = await tx.monthlySettings.findMany({
+      where: { userId },
+      orderBy: { month: "asc" },
+    });
 
-  let migrated = 0;
-  for (const s of monthlySettings) {
-    await prisma.budgetCycle.create({
-      data: {
+    if (monthlySettings.length === 0) return { migrated: 0 };
+    await tx.budgetCycle.createMany({
+      data: monthlySettings.map((s) => ({
         userId,
         mode: "monthly",
         month: s.month,
@@ -558,9 +656,8 @@ export async function migrateLegacySettings() {
         budget: s.budget,
         sadqaGoal: s.sadqaGoal,
         isActive: false,
-      },
+      })),
     });
-    migrated++;
-  }
-  return { migrated };
+    return { migrated: monthlySettings.length };
+  });
 }

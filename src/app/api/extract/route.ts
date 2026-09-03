@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveUserKeys } from "@/lib/api-keys";
 import { prisma } from "@/lib/prisma";
+import { rateLimit, getClientIdentifier } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
@@ -8,6 +9,8 @@ const GROQ_MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
 const SUPPORTED_LANGUAGES = ["en", "ar", "sq"];
+const ALLOWED_CURRENCIES = ["EGP", "USD", "EUR", "SAR", "AED", "ALL", "GBP"];
+const MAX_TEXT_LENGTH = 8000;
 
 const DEFAULT_CATEGORIES = ["Food", "Transportation", "Lifestyle", "Not a necessity", "Sadqa", "Not Settled"];
 
@@ -132,10 +135,21 @@ async function extractWithGemini(
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
-    const text = typeof body.text === "string" ? body.text.trim() : "";
-    const currency = typeof body.currency === "string" ? body.currency : "EGP";
-    const language = typeof body.language === "string" ? body.language : "ar";
+    const rl = rateLimit(getClientIdentifier(req) + ":extract");
+    if (!rl.allowed) {
+      return NextResponse.json({ error: "Rate limit exceeded, try again later" }, { status: 429 });
+    }
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
+    const b = body as Record<string, unknown>;
+    const text = typeof b.text === "string" ? b.text.trim().slice(0, MAX_TEXT_LENGTH) : "";
+    const rawCurrency = typeof b.currency === "string" ? b.currency : "EGP";
+    const currency = ALLOWED_CURRENCIES.includes(rawCurrency) ? rawCurrency : "EGP";
+    const language = typeof b.language === "string" ? b.language : "ar";
 
     if (!text) {
       return NextResponse.json({ error: "Missing text" }, { status: 400 });
@@ -149,6 +163,9 @@ export async function POST(req: Request) {
     }
 
     const { userId, groqKey, geminiKey } = await resolveUserKeys();
+    if (!userId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     if (!groqKey && !geminiKey) {
       return NextResponse.json(
         { error: "No API key configured. Add your Groq or Gemini key in Settings." },
@@ -177,7 +194,7 @@ export async function POST(req: Request) {
       if (result.ok && result.raw) {
         raw = result.raw;
       } else {
-        lastError = result.error ?? "";
+        lastError = "AI extraction failed";
       }
     }
 
@@ -186,7 +203,7 @@ export async function POST(req: Request) {
       if (result.ok && result.raw) {
         raw = result.raw;
       } else if (result.error) {
-        lastError = lastError ? `${lastError} | ${result.error}` : result.error;
+        lastError = lastError ? `${lastError} | AI extraction failed` : "AI extraction failed";
       }
     }
 
@@ -201,9 +218,13 @@ export async function POST(req: Request) {
     try {
       parsed = JSON.parse(raw);
     } catch {
-      const match = raw.match(/\{[\s\S]*\}/);
-      if (match) parsed = JSON.parse(match[0]);
-      else return NextResponse.json({ error: "Model returned invalid JSON" }, { status: 502 });
+      try {
+        const match = raw.match(/\{[\s\S]*\}/);
+        if (match) parsed = JSON.parse(match[0]);
+        else return NextResponse.json({ error: "Model returned invalid JSON" }, { status: 502 });
+      } catch {
+        return NextResponse.json({ error: "Model returned invalid JSON" }, { status: 502 });
+      }
     }
 
     const amount = Number(parsed.Amount ?? parsed.amount ?? 0);

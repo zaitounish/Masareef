@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { resolveUserKeys } from "@/lib/api-keys";
+import { rateLimit, getClientIdentifier } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 const MAX_FILE_SIZE = 25 * 1024 * 1024; // 25MB
-const ALLOWED_MIME_TYPES = ["audio/webm", "audio/mp4", "audio/mpeg", "audio/wav", "audio/ogg"];
+const ALLOWED_MIME_TYPES = ["audio/webm", "audio/mp4", "audio/mpeg", "audio/wav", "audio/ogg", "audio/x-m4a", "audio/aac", "video/mp4"];
+const ALLOWED_LANGUAGES = ["en", "ar", "sq", "auto"];
 
 type TranscribeResult = { ok: true; text: string } | { ok: false; error: string };
 
@@ -61,6 +63,10 @@ async function transcribeWithGemini(key: string, file: Blob): Promise<Transcribe
 
 export async function POST(req: Request) {
   try {
+    const rl = rateLimit(getClientIdentifier(req) + ":transcribe");
+    if (!rl.allowed) {
+      return NextResponse.json({ error: "Rate limit exceeded, try again later" }, { status: 429 });
+    }
     const formData = await req.formData();
     const file = formData.get("file");
 
@@ -72,11 +78,14 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: `File too large. Maximum size is ${MAX_FILE_SIZE / (1024 * 1024)}MB` }, { status: 400 });
     }
 
-    if (!ALLOWED_MIME_TYPES.includes(file.type)) {
+    if (file.type && !ALLOWED_MIME_TYPES.includes(file.type)) {
       return NextResponse.json({ error: `Unsupported audio format. Allowed: ${ALLOWED_MIME_TYPES.join(", ")}` }, { status: 400 });
     }
 
-    const { groqKey, geminiKey } = await resolveUserKeys();
+    const { userId, groqKey, geminiKey } = await resolveUserKeys();
+    if (!userId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     if (!groqKey && !geminiKey) {
       return NextResponse.json(
         { error: "No API key configured. Add your Groq or Gemini key in Settings." },
@@ -88,8 +97,9 @@ export async function POST(req: Request) {
     if (groqKey) {
       const body = new FormData();
       body.append("file", file, "audio.webm");
-      const lang = formData.get("language") as string;
-      if (lang && lang !== "auto") body.append("language", lang);
+      const langRaw = formData.get("language");
+      const lang = typeof langRaw === "string" ? langRaw : "auto";
+      if (lang && lang !== "auto" && ALLOWED_LANGUAGES.includes(lang)) body.append("language", lang);
       body.append("model", "whisper-large-v3");
       result = await transcribeWithGroq(groqKey, body);
       if (!result.ok && geminiKey) {

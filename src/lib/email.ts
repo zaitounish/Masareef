@@ -24,13 +24,7 @@ export async function sendVerificationRequest(params: SendVerificationRequestPar
     auth?: { user: string; pass: string };
   };
 
-  console.log("[sendVerificationRequest] Sending magic link to:", identifier);
-  console.log("[sendVerificationRequest] Server config:", {
-    host: server.host,
-    port: server.port,
-    user: server.auth?.user,
-    from: provider.from,
-  });
+  // Never log server user/pass — only host identifier for debugging (no secrets).
 
   // NOTE: You must provide the transport options
   const transport = createTransport({
@@ -38,14 +32,8 @@ export async function sendVerificationRequest(params: SendVerificationRequestPar
     secure: Number(server.port) === 465,
   });
 
-  // Verify connection before sending (helps catch config issues early)
-  try {
-    await transport.verify();
-    console.log("[sendVerificationRequest] SMTP connection verified");
-  } catch (verifyErr) {
-    console.error("[sendVerificationRequest] SMTP verify failed:", verifyErr);
-    throw new Error(`SMTP connection failed: ${verifyErr instanceof Error ? verifyErr.message : String(verifyErr)}`);
-  }
+  // Skip verify() on every send (doubles SMTP round-trips, times out serverless).
+  // sendMail() will surface auth/connection errors directly.
 
   const result = await transport.sendMail({
     to: identifier,
@@ -53,9 +41,9 @@ export async function sendVerificationRequest(params: SendVerificationRequestPar
     subject: `Sign in to Masareef`,
     text: text({ url, host }),
     html: html({ url, host, theme }),
+  }).finally(() => {
+    try { transport.close(); } catch {}
   });
-
-  console.log("[sendVerificationRequest] Email sent:", result.messageId);
 
   const failed = result.rejected || [];
   if (failed.length) {

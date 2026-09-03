@@ -60,7 +60,13 @@ export async function POST(req: Request) {
         isDefault: false,
         order: 0,
       },
+    }).catch((err: { code?: string }) => {
+      if (err?.code === "P2002") return null;
+      throw err;
     });
+    if (!category) {
+      return NextResponse.json({ error: "Category already exists" }, { status: 409 });
+    }
 
     return NextResponse.json(category);
   } catch (err) {

@@ -2,6 +2,12 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { serializeGoal } from "@/lib/serializers";
+import { validateSchema, goalSchema } from "@/lib/validation";
+import { z } from "zod";
+
+const goalPatchSchema = goalSchema.partial().extend({
+  currentAmount: z.number().nonnegative().optional(),
+});
 
 export const runtime = "nodejs";
 
@@ -21,17 +27,25 @@ export async function PATCH(
   const { id } = await params;
 
   try {
-    const body = await req.json();
-    const { title, targetAmount, currentAmount, targetDate } = body;
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
+    const validation = validateSchema(goalPatchSchema, body);
+    if (!validation.success) {
+      return NextResponse.json({ error: validation.error }, { status: 400 });
+    }
 
-    const existing = await prisma.goal.findUnique({ where: { id } });
+    const existing = await prisma.goal.findFirst({ where: { id, userId } });
     if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
-    if (existing.userId !== userId) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
-    const updateData: Record<string, unknown> = {};
-    if (title) updateData.title = title;
-    if (typeof targetAmount === "number") updateData.targetAmount = targetAmount;
-    if (typeof currentAmount === "number") updateData.currentAmount = currentAmount;
+    const { title, targetAmount, currentAmount, targetDate } = validation.data;
+    const updateData: { title?: string; targetAmount?: number; currentAmount?: number; targetDate?: Date | null } = {};
+    if (title !== undefined) updateData.title = title;
+    if (targetAmount !== undefined) updateData.targetAmount = targetAmount;
+    if (currentAmount !== undefined) updateData.currentAmount = currentAmount;
     if (targetDate !== undefined) updateData.targetDate = targetDate ? new Date(targetDate) : null;
 
     if (Object.keys(updateData).length === 0) {
@@ -65,9 +79,8 @@ export async function DELETE(
   const { id } = await params;
 
   try {
-    const existing = await prisma.goal.findUnique({ where: { id } });
+    const existing = await prisma.goal.findFirst({ where: { id, userId } });
     if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
-    if (existing.userId !== userId) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
     await prisma.goal.delete({ where: { id } });
     return NextResponse.json({ success: true });

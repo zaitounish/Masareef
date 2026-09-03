@@ -32,18 +32,20 @@ export default function HistoryPage() {
   const { state, deleteTransaction } = useStore();
   const cycles = useCycles();
   const activeCycle = useActiveCycle();
-  const [selectedCycleId, setSelectedCycleId] = useState<string | null>(() => activeCycle?.id ?? null);
+  const [selectedCycleId, setSelectedCycleId] = useState<string | null>(null);
   const [filter, setFilter] = useState<"All" | Category>("All");
   const [search, setSearch] = useState("");
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+
+  // Derived selection — no effect needed (initial useState runs before async store load)
 
   const cycleId = selectedCycleId ?? activeCycle?.id ?? "";
   const transactions = useCycleTransactions(cycleId);
   const selectedCycle = cycles.find((c: BudgetCycle) => c.id === cycleId);
 
-  // Determine which categories to show in filter chips
-  const filterCategories =
-    state.categories.length > 0 ? state.categories : DEFAULT_CATEGORIES;
+  // Determine which categories to show in filter chips (Always include "All" reset)
+  const filterCategories: ("All" | Category)[] =
+    state.categories.length > 0 ? ["All", ...state.categories] : (["All", ...DEFAULT_CATEGORIES] as ("All" | Category)[]);
 
   const filtered = useMemo(() => {
     let result =
@@ -111,7 +113,7 @@ export default function HistoryPage() {
           </select>
           <div className="flex gap-sm overflow-x-auto scrollbar-hide py-1 -mx-container-padding px-container-padding">
             {filterCategories.map((cat) => {
-              const active = filter === cat || cat === "All";
+              const active = filter === cat;
               return (
                 <button
                   key={cat}

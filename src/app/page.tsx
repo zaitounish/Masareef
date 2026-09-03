@@ -35,7 +35,9 @@ export default function Dashboard() {
   const { state } = useStore();
   const cycles = useCycles();
   const activeCycle = useActiveCycle();
-  const [selectedCycleId, setSelectedCycleId] = useState<string | null>(() => activeCycle?.id ?? null);
+  const [selectedCycleId, setSelectedCycleId] = useState<string | null>(null);
+
+  // Derived selection — no effect needed (initial useState runs before async store load)
 
   // Default to active cycle if none selected
   const cycleId = selectedCycleId ?? activeCycle?.id;

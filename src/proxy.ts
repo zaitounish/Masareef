@@ -16,7 +16,11 @@ const PUBLIC_PATHS = [
 ];
 
 function isPublicPath(pathname: string): boolean {
-  return PUBLIC_PATHS.some((p) => pathname.startsWith(p));
+  return PUBLIC_PATHS.some((p) => {
+    // Prefix entries like "/icon-" intentionally match any icon file
+    if (p.endsWith("-")) return pathname.startsWith(p);
+    return pathname === p || pathname.startsWith(p + "/");
+  });
 }
 
 export async function proxy(request: NextRequest) {
@@ -34,9 +38,13 @@ export async function proxy(request: NextRequest) {
   });
 
   if (!token) {
+    // API routes must get JSON 401, not HTML redirect (fetch res.json() would throw)
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     const signInUrl = new URL("/auth/signin", request.url);
     // Preserve the intended destination so user returns after sign-in
-    signInUrl.searchParams.set("callbackUrl", pathname);
+    signInUrl.searchParams.set("callbackUrl", pathname + request.nextUrl.search);
     return NextResponse.redirect(signInUrl);
   }
 
