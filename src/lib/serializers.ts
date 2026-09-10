@@ -54,3 +54,94 @@ export function serializeGoal(g: {
     targetDate: g.targetDate ? g.targetDate.toISOString() : undefined,
   };
 }
+
+export function serializeInstallment(i: {
+  id: string;
+  userId: string;
+  name: string;
+  totalAmount: number;
+  monthlyAmount: number;
+  totalMonths: number;
+  paidMonths: number;
+  dueDay: number;
+  provider: string | null;
+  category: string;
+  status: string;
+  notes: string | null;
+  startDate: Date;
+  lastPaidDate: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}) {
+  return {
+    id: i.id,
+    name: i.name,
+    totalAmount: Number(i.totalAmount),
+    monthlyAmount: Number(i.monthlyAmount),
+    totalMonths: i.totalMonths,
+    paidMonths: i.paidMonths,
+    dueDay: i.dueDay,
+    provider: i.provider,
+    category: i.category,
+    status: i.status as "active" | "completed" | "paused",
+    notes: i.notes,
+    startDate: i.startDate.toISOString(),
+    lastPaidDate: i.lastPaidDate ? i.lastPaidDate.toISOString() : null,
+  };
+}
+
+export function serializeRecurringExpense(r: {
+  id: string;
+  userId: string;
+  name: string;
+  amount: number;
+  billingCycle: string;
+  dueDay: number;
+  category: string;
+  isActive: boolean;
+  notes: string | null;
+  lastPaidDate: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}) {
+  return {
+    id: r.id,
+    name: r.name,
+    amount: Number(r.amount),
+    billingCycle: r.billingCycle as "monthly" | "yearly" | "weekly",
+    dueDay: r.dueDay,
+    category: r.category,
+    isActive: r.isActive,
+    notes: r.notes,
+    lastPaidDate: r.lastPaidDate ? r.lastPaidDate.toISOString() : null,
+  };
+}
+
+export function serializeGameya(g: {
+  id: string;
+  userId: string;
+  name: string;
+  monthlyShare: number;
+  totalMonths: number;
+  paidMonths: number;
+  payoutMonth: number;
+  payoutAmount: number;
+  isReceived: boolean;
+  startDate: Date;
+  lastPaidDate: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}) {
+  return {
+    id: g.id,
+    name: g.name,
+    monthlyShare: Number(g.monthlyShare),
+    totalMonths: g.totalMonths,
+    paidMonths: g.paidMonths,
+    payoutMonth: g.payoutMonth,
+    payoutAmount: Number(g.payoutAmount),
+    isReceived: g.isReceived,
+    startDate: g.startDate.toISOString(),
+    lastPaidDate: g.lastPaidDate ? g.lastPaidDate.toISOString() : null,
+  };
+}

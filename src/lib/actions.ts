@@ -2,7 +2,14 @@
 
 import { auth } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { serializeTransaction, serializeSettings, serializeGoal } from "./serializers";
+import {
+  serializeTransaction,
+  serializeSettings,
+  serializeGoal,
+  serializeInstallment,
+  serializeRecurringExpense,
+  serializeGameya,
+} from "./serializers";
 import {
   validateSchema,
   transactionSchema,
@@ -660,4 +667,635 @@ export async function migrateLegacySettings() {
     });
     return { migrated: monthlySettings.length };
   });
+}
+
+// ============================
+// User Language Preference
+// ============================
+
+export async function getUserLanguage(): Promise<string> {
+  try {
+    const userId = await getUserId();
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { language: true },
+    });
+    return user?.language ?? "ar-eg";
+  } catch (err) {
+    console.warn("Could not fetch user language from DB:", err);
+    return "ar-eg";
+  }
+}
+
+export async function updateUserLanguage(language: string) {
+  const lang = language === "en" ? "en" : "ar-eg";
+  try {
+    const userId = await getUserId();
+    await prisma.user.update({
+      where: { id: userId },
+      data: { language: lang },
+    });
+    return { success: true, language: lang };
+  } catch (err) {
+    console.warn("Could not persist user language to DB:", err);
+    return { success: true, language: lang };
+  }
+}
+
+// ============================
+// Installments (أقساط)
+// ============================
+
+export async function getInstallments() {
+  try {
+    const userId = await getUserId();
+    const items = await prisma.installment.findMany({
+      where: { userId },
+      orderBy: [{ status: "asc" }, { dueDay: "asc" }, { createdAt: "desc" }],
+    });
+    return items.map(serializeInstallment);
+  } catch (err) {
+    console.warn("Could not fetch installments from DB:", err);
+    return [];
+  }
+}
+
+export async function createInstallment(data: {
+  name: string;
+  totalAmount: number;
+  monthlyAmount: number;
+  totalMonths: number;
+  dueDay?: number;
+  provider?: string;
+  category?: string;
+  notes?: string;
+}) {
+  const userId = await getUserId();
+  if (!data.name?.trim()) throw new Error("Name is required");
+  if (!data.totalAmount || data.totalAmount <= 0) throw new Error("Invalid total amount");
+  if (!data.monthlyAmount || data.monthlyAmount <= 0) throw new Error("Invalid monthly amount");
+  if (!data.totalMonths || data.totalMonths <= 0) throw new Error("Invalid total months");
+
+  const item = await prisma.installment.create({
+    data: {
+      userId,
+      name: data.name.trim(),
+      totalAmount: data.totalAmount,
+      monthlyAmount: data.monthlyAmount,
+      totalMonths: Math.round(data.totalMonths),
+      paidMonths: 0,
+      dueDay: Math.max(1, Math.min(31, Math.round(data.dueDay ?? 1))),
+      provider: data.provider?.trim() || null,
+      category: data.category?.trim() || "Instalments",
+      notes: data.notes?.trim() || null,
+      status: "active",
+    },
+  });
+
+  return serializeInstallment(item);
+}
+
+export async function payInstallment(id: string) {
+  const userId = await getUserId();
+  const item = await prisma.installment.findFirst({ where: { id, userId } });
+  if (!item) throw new Error("Installment not found");
+
+  const now = new Date();
+  const nextPaid = item.paidMonths + 1;
+  const isCompleted = nextPaid >= item.totalMonths;
+
+  return await prisma.$transaction(async (tx) => {
+    // 1. Create a regular transaction for this payment
+    const transaction = await tx.transaction.create({
+      data: {
+        userId,
+        date: now,
+        amount: item.monthlyAmount,
+        description: `قسط: ${item.name} (${nextPaid}/${item.totalMonths})`,
+        category: item.category || "Instalments",
+      },
+    });
+
+    // 2. Update installment status & counter
+    const updated = await tx.installment.update({
+      where: { id },
+      data: {
+        paidMonths: nextPaid,
+        lastPaidDate: now,
+        status: isCompleted ? "completed" : "active",
+      },
+    });
+
+    return {
+      installment: serializeInstallment(updated),
+      transaction: serializeTransaction(transaction),
+    };
+  });
+}
+
+export async function deleteInstallment(id: string) {
+  const userId = await getUserId();
+  const item = await prisma.installment.findFirst({ where: { id, userId } });
+  if (!item) throw new Error("Installment not found");
+
+  await prisma.installment.delete({ where: { id } });
+  return { success: true };
+}
+
+// ============================
+// Recurring Expenses (فواتير واشتراكات)
+// ============================
+
+export async function getRecurringExpenses() {
+  try {
+    const userId = await getUserId();
+    const items = await prisma.recurringExpense.findMany({
+      where: { userId },
+      orderBy: [{ isActive: "desc" }, { dueDay: "asc" }, { createdAt: "desc" }],
+    });
+    return items.map(serializeRecurringExpense);
+  } catch (err) {
+    console.warn("Could not fetch recurring expenses from DB:", err);
+    return [];
+  }
+}
+
+export async function createRecurringExpense(data: {
+  name: string;
+  amount: number;
+  billingCycle?: string;
+  dueDay?: number;
+  category?: string;
+  notes?: string;
+}) {
+  const userId = await getUserId();
+  if (!data.name?.trim()) throw new Error("Name is required");
+  if (!data.amount || data.amount <= 0) throw new Error("Invalid amount");
+
+  const item = await prisma.recurringExpense.create({
+    data: {
+      userId,
+      name: data.name.trim(),
+      amount: data.amount,
+      billingCycle: data.billingCycle || "monthly",
+      dueDay: Math.max(1, Math.min(31, Math.round(data.dueDay ?? 1))),
+      category: data.category?.trim() || "Bills",
+      notes: data.notes?.trim() || null,
+      isActive: true,
+    },
+  });
+
+  return serializeRecurringExpense(item);
+}
+
+export async function payRecurringExpense(id: string) {
+  const userId = await getUserId();
+  const item = await prisma.recurringExpense.findFirst({ where: { id, userId } });
+  if (!item) throw new Error("Recurring expense not found");
+
+  const now = new Date();
+
+  return await prisma.$transaction(async (tx) => {
+    const transaction = await tx.transaction.create({
+      data: {
+        userId,
+        date: now,
+        amount: item.amount,
+        description: `فاتورة: ${item.name}`,
+        category: item.category || "Bills",
+      },
+    });
+
+    const updated = await tx.recurringExpense.update({
+      where: { id },
+      data: {
+        lastPaidDate: now,
+      },
+    });
+
+    return {
+      recurring: serializeRecurringExpense(updated),
+      transaction: serializeTransaction(transaction),
+    };
+  });
+}
+
+export async function deleteRecurringExpense(id: string) {
+  const userId = await getUserId();
+  const item = await prisma.recurringExpense.findFirst({ where: { id, userId } });
+  if (!item) throw new Error("Recurring expense not found");
+
+  await prisma.recurringExpense.delete({ where: { id } });
+  return { success: true };
+}
+
+// ============================
+// Gam'eyas (الجمعيات المصرية)
+// ============================
+
+export async function getGameyas() {
+  try {
+    const userId = await getUserId();
+    const items = await prisma.gameya.findMany({
+      where: { userId },
+      orderBy: [{ isReceived: "asc" }, { payoutMonth: "asc" }, { createdAt: "desc" }],
+    });
+    return items.map(serializeGameya);
+  } catch (err) {
+    console.warn("Could not fetch gameyas from DB:", err);
+    return [];
+  }
+}
+
+export async function createGameya(data: {
+  name: string;
+  monthlyShare: number;
+  totalMonths: number;
+  payoutMonth: number;
+  payoutAmount: number;
+}) {
+  const userId = await getUserId();
+  if (!data.name?.trim()) throw new Error("Name is required");
+  if (!data.monthlyShare || data.monthlyShare <= 0) throw new Error("Invalid monthly share");
+  if (!data.totalMonths || data.totalMonths <= 0) throw new Error("Invalid total months");
+  if (!data.payoutMonth || data.payoutMonth < 1) throw new Error("Invalid payout month");
+  if (!data.payoutAmount || data.payoutAmount <= 0) throw new Error("Invalid payout amount");
+
+  const item = await prisma.gameya.create({
+    data: {
+      userId,
+      name: data.name.trim(),
+      monthlyShare: data.monthlyShare,
+      totalMonths: Math.round(data.totalMonths),
+      paidMonths: 0,
+      payoutMonth: Math.round(data.payoutMonth),
+      payoutAmount: data.payoutAmount,
+      isReceived: false,
+    },
+  });
+
+  return serializeGameya(item);
+}
+
+export async function payGameyaShare(id: string) {
+  const userId = await getUserId();
+  const item = await prisma.gameya.findFirst({ where: { id, userId } });
+  if (!item) throw new Error("Gameya not found");
+
+  const now = new Date();
+  const nextPaid = item.paidMonths + 1;
+
+  return await prisma.$transaction(async (tx) => {
+    const transaction = await tx.transaction.create({
+      data: {
+        userId,
+        date: now,
+        amount: item.monthlyShare,
+        description: `سهم جمعية: ${item.name} (${nextPaid}/${item.totalMonths})`,
+        category: "Gam'eya",
+      },
+    });
+
+    const updated = await tx.gameya.update({
+      where: { id },
+      data: {
+        paidMonths: nextPaid,
+        lastPaidDate: now,
+      },
+    });
+
+    return {
+      gameya: serializeGameya(updated),
+      transaction: serializeTransaction(transaction),
+    };
+  });
+}
+
+export async function deleteGameya(id: string) {
+  const userId = await getUserId();
+  const item = await prisma.gameya.findFirst({ where: { id, userId } });
+  if (!item) throw new Error("Gameya not found");
+
+  await prisma.gameya.delete({ where: { id } });
+  return { success: true };
+}
+
+// ============================
+// Bulk Transaction Creation (Multi-Item Voice / Import)
+// ============================
+
+export async function bulkCreateTransactions(
+  items: Array<{ date: string; amount: number; description: string; category: string }>
+) {
+  const userId = await getUserId();
+  if (!items || items.length === 0) return [];
+
+  const validated = items.map((item) => {
+    const v = validateSchema(transactionSchema, item);
+    if (!v.success) throw new Error(v.error);
+    return v.data;
+  });
+
+  return await prisma.$transaction(async (tx) => {
+    const created = await Promise.all(
+      validated.map((v) =>
+        tx.transaction.create({
+          data: {
+            userId,
+            date: new Date(v.date),
+            amount: v.amount,
+            description: v.description,
+            category: v.category,
+          },
+        })
+      )
+    );
+    return created.map(serializeTransaction);
+  });
+}
+
+// ============================
+// User Preferences (Theme, Currency, Language, Profile)
+// ============================
+
+export interface UserPreferences {
+  theme: "dark" | "light";
+  currency: string;
+  language: "ar-eg" | "en";
+  name: string | null;
+  image: string | null;
+}
+
+export async function getUserPreferences(): Promise<UserPreferences> {
+  try {
+    const userId = await getUserId();
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { theme: true, currency: true, language: true, name: true, image: true },
+    });
+    return {
+      theme: (user?.theme === "light" ? "light" : "dark") as "dark" | "light",
+      currency: user?.currency || "EGP",
+      language: (user?.language === "en" ? "en" : "ar-eg") as "ar-eg" | "en",
+      name: user?.name ?? null,
+      image: user?.image ?? null,
+    };
+  } catch (err) {
+    console.warn("Could not fetch user preferences from DB:", err);
+    return {
+      theme: "dark",
+      currency: "EGP",
+      language: "ar-eg",
+      name: null,
+      image: null,
+    };
+  }
+}
+
+export async function updateUserPreferences(patch: {
+  theme?: string;
+  currency?: string;
+  language?: string;
+  name?: string;
+  image?: string | null;
+}) {
+  const userId = await getUserId();
+  const data: Record<string, unknown> = {};
+
+  if (patch.theme !== undefined) {
+    data.theme = patch.theme === "light" ? "light" : "dark";
+  }
+  if (patch.currency !== undefined) {
+    const cur = patch.currency.trim().toUpperCase();
+    if (ALLOWED_CURRENCIES.includes(cur)) {
+      data.currency = cur;
+    }
+  }
+  if (patch.language !== undefined) {
+    data.language = patch.language === "en" ? "en" : "ar-eg";
+  }
+  if (patch.name !== undefined) {
+    data.name = patch.name.trim().slice(0, 100);
+  }
+  if (patch.image !== undefined) {
+    data.image = patch.image ? patch.image.trim().slice(0, 2048) : null;
+  }
+
+  try {
+    const updated = await prisma.user.update({
+      where: { id: userId },
+      data,
+      select: { theme: true, currency: true, language: true, name: true, image: true },
+    });
+    return {
+      success: true,
+      preferences: {
+        theme: (updated.theme === "light" ? "light" : "dark") as "dark" | "light",
+        currency: updated.currency,
+        language: (updated.language === "en" ? "en" : "ar-eg") as "ar-eg" | "en",
+        name: updated.name,
+        image: updated.image,
+      },
+    };
+  } catch (err) {
+    console.warn("Could not save preferences to DB:", err);
+    return {
+      success: false,
+      error: "Could not persist preferences",
+    };
+  }
+}
+
+// ============================
+// All-Time Monthly Master Sheet & Analytics
+// ============================
+
+export interface MonthlyRecord {
+  month: string; // YYYY-MM
+  monthNameAr: string;
+  monthNameEn: string;
+  income: number;
+  budget: number;
+  sadqaGoal: number;
+  totalSpent: number;
+  netBalance: number;
+  savingsRate: number;
+  transactionCount: number;
+  topCategory: { name: string; amount: number } | null;
+  categoryBreakdown: Record<string, number>;
+  commitmentsTotal: number;
+}
+
+export interface MasterSheetSummary {
+  lifetime: {
+    allTimeSpent: number;
+    allTimeIncome: number;
+    allTimeNet: number;
+    allTimeSadqa: number;
+    totalMonthsCount: number;
+    avgMonthlySpend: number;
+    totalTransactions: number;
+  };
+  months: MonthlyRecord[];
+  allCategories: Record<string, number>;
+}
+
+export async function getAllTimeMonthlySummary(): Promise<MasterSheetSummary> {
+  const userId = await getUserId();
+
+  // 1. Fetch all transactions
+  const transactions = await prisma.transaction.findMany({
+    where: { userId },
+    orderBy: { date: "desc" },
+    select: { id: true, date: true, amount: true, category: true, description: true },
+  });
+
+  // 2. Fetch budget cycles & legacy monthly settings
+  const cycles = await prisma.budgetCycle.findMany({
+    where: { userId },
+  });
+  const legacySettings = await prisma.monthlySettings.findMany({
+    where: { userId },
+  });
+
+  // 3. Fetch commitments for monthly baseline
+  let monthlyInstallments = 0;
+  let monthlyRecurring = 0;
+  let monthlyGameyas = 0;
+  try {
+    const insts = await prisma.installment.findMany({ where: { userId, status: "active" } });
+    monthlyInstallments = insts.reduce((sum, i) => sum + i.monthlyAmount, 0);
+    const recs = await prisma.recurringExpense.findMany({ where: { userId, isActive: true } });
+    monthlyRecurring = recs.reduce((sum, r) => sum + r.amount, 0);
+    const gams = await prisma.gameya.findMany({ where: { userId } });
+    monthlyGameyas = gams.reduce((sum, g) => (g.paidMonths < g.totalMonths ? sum + g.monthlyShare : sum), 0);
+  } catch {}
+  const commitmentsBaseline = monthlyInstallments + monthlyRecurring + monthlyGameyas;
+
+  // Group by YYYY-MM
+  const monthMap: Record<
+    string,
+    {
+      transactions: typeof transactions;
+      categoryTotals: Record<string, number>;
+      totalSpent: number;
+    }
+  > = {};
+
+  const allCategories: Record<string, number> = {};
+  let allTimeSadqa = 0;
+
+  for (const tx of transactions) {
+    const d = new Date(tx.date);
+    const yyyyMm = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    if (!monthMap[yyyyMm]) {
+      monthMap[yyyyMm] = { transactions: [], categoryTotals: {}, totalSpent: 0 };
+    }
+    monthMap[yyyyMm].transactions.push(tx);
+    monthMap[yyyyMm].totalSpent += tx.amount;
+    monthMap[yyyyMm].categoryTotals[tx.category] =
+      (monthMap[yyyyMm].categoryTotals[tx.category] || 0) + tx.amount;
+
+    allCategories[tx.category] = (allCategories[tx.category] || 0) + tx.amount;
+    if (tx.category.toLowerCase().includes("sadqa") || tx.category.toLowerCase().includes("صدقة")) {
+      allTimeSadqa += tx.amount;
+    }
+  }
+
+  // Also include current month if no transactions yet
+  const now = new Date();
+  const currentYyyyMm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  if (!monthMap[currentYyyyMm]) {
+    monthMap[currentYyyyMm] = { transactions: [], categoryTotals: {}, totalSpent: 0 };
+  }
+
+  // Include any configured budget cycles even if 0 transactions
+  for (const c of cycles) {
+    if (c.month && !monthMap[c.month]) {
+      monthMap[c.month] = { transactions: [], categoryTotals: {}, totalSpent: 0 };
+    }
+  }
+  for (const s of legacySettings) {
+    if (!monthMap[s.month]) {
+      monthMap[s.month] = { transactions: [], categoryTotals: {}, totalSpent: 0 };
+    }
+  }
+
+  const sortedMonthKeys = Object.keys(monthMap).sort().reverse();
+
+  const AR_MONTH_NAMES = [
+    "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+    "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"
+  ];
+  const EN_MONTH_NAMES = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December"
+  ];
+
+  let totalIncomeSum = 0;
+  let totalSpentSum = 0;
+
+  const months: MonthlyRecord[] = sortedMonthKeys.map((mKey) => {
+    const data = monthMap[mKey];
+    const year = Number(mKey.slice(0, 4));
+    const mNum = Number(mKey.slice(5, 7)) - 1;
+
+    // Resolve income / budget for this month
+    const cycle = cycles.find((c) => c.month === mKey);
+    const legacy = legacySettings.find((s) => s.month === mKey);
+
+    const income = cycle?.income ?? legacy?.income ?? 0;
+    const budget = cycle?.budget ?? legacy?.budget ?? 0;
+    const sadqaGoal = cycle?.sadqaGoal ?? legacy?.sadqaGoal ?? 0;
+
+    totalIncomeSum += income;
+    totalSpentSum += data.totalSpent;
+
+    const netBalance = income > 0 ? income - data.totalSpent : -data.totalSpent;
+    const savingsRate = income > 0 ? Math.round(((income - data.totalSpent) / income) * 100) : 0;
+
+    // Top category
+    let topCat: { name: string; amount: number } | null = null;
+    for (const [catName, catAmount] of Object.entries(data.categoryTotals)) {
+      if (!topCat || catAmount > topCat.amount) {
+        topCat = { name: catName, amount: catAmount };
+      }
+    }
+
+    return {
+      month: mKey,
+      monthNameAr: `${AR_MONTH_NAMES[mNum]} ${year}`,
+      monthNameEn: `${EN_MONTH_NAMES[mNum]} ${year}`,
+      income,
+      budget,
+      sadqaGoal,
+      totalSpent: data.totalSpent,
+      netBalance,
+      savingsRate,
+      transactionCount: data.transactions.length,
+      topCategory: topCat,
+      categoryBreakdown: data.categoryTotals,
+      commitmentsTotal: commitmentsBaseline,
+    };
+  });
+
+  const totalMonthsCount = months.length;
+  const allTimeSpent = totalSpentSum;
+  const allTimeIncome = totalIncomeSum;
+  const allTimeNet = allTimeIncome - allTimeSpent;
+  const avgMonthlySpend = totalMonthsCount > 0 ? Math.round(allTimeSpent / totalMonthsCount) : 0;
+
+  return {
+    lifetime: {
+      allTimeSpent,
+      allTimeIncome,
+      allTimeNet,
+      allTimeSadqa,
+      totalMonthsCount,
+      avgMonthlySpend,
+      totalTransactions: transactions.length,
+    },
+    months,
+    allCategories,
+  };
 }

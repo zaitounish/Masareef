@@ -19,21 +19,44 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     isMountedRef.current = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- Required for SSR hydration safety
     setMounted(true);
-    // Check localStorage first, then system preference
-    const saved = localStorage.getItem("theme") as Theme | null;
-    if (saved) {
-      setThemeState(saved);
-    } else if (window.matchMedia("(prefers-color-scheme: light)").matches) {
-      setThemeState("light");
+    try {
+      const saved = localStorage.getItem("theme") as Theme | null;
+      if (saved) {
+        setThemeState(saved);
+        document.documentElement.setAttribute("data-theme", saved);
+        if (saved === "dark") {
+          document.documentElement.classList.add("dark");
+        } else {
+          document.documentElement.classList.remove("dark");
+        }
+      } else {
+        setThemeState("dark");
+        document.documentElement.setAttribute("data-theme", "dark");
+        document.documentElement.classList.add("dark");
+      }
+    } catch {
+      // ignore localStorage quota/access error
     }
   }, []);
 
   useEffect(() => {
     if (!isMountedRef.current) return;
     document.documentElement.setAttribute("data-theme", theme);
-    localStorage.setItem("theme", theme);
+    if (theme === "dark") {
+      document.documentElement.classList.add("dark");
+    } else {
+      document.documentElement.classList.remove("dark");
+    }
+    try {
+      localStorage.setItem("theme", theme);
+    } catch {
+      // ignore localStorage quota error
+    }
+    // Asynchronously sync theme preference to DB for logged in user
+    import("@/lib/actions")
+      .then((mod) => mod.updateUserPreferences({ theme }))
+      .catch(() => {});
   }, [theme]);
 
   const toggleTheme = () => {

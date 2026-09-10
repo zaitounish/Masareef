@@ -18,44 +18,85 @@ function categoryListBlock(categories: string[]) {
   return categories.map((c) => `- ${c}`).join("\n");
 }
 
-const ARABIC_SYSTEM_PROMPT = (currency: string, categories: string[]) => `You extract expense details from short Egyptian Arabic voice notes.
-Return ONLY a JSON object with exactly these keys:
-{"Amount": <number, in ${currency}, 0 if not mentioned>, "Description": <short English summary>, "Category": <one of the allowed categories>}
+const ARABIC_SYSTEM_PROMPT = (currency: string, categories: string[]) => `You extract expense details from natural Egyptian Arabic voice notes (العامية المصرية الأصيلة).
+The voice note can contain ONE single expense OR MULTIPLE distinct expenses in one sentence (e.g. "أكل ب 50 ومواصلات ب 20 وصدقة ب 30", "food 50 and transportation 20 and sadaqah 30").
 
-Allowed categories (choose exactly one, strictly):
+Return ONLY a JSON object with this EXACT structure:
+{
+  "Items": [
+    {
+      "Amount": <number, in ${currency}>,
+      "Description": <clean Egyptian Arabic description>,
+      "Category": <one of the allowed categories>
+    }
+  ],
+  "Amount": <total sum of all items in ${currency}>,
+  "Description": <summary description of all items, or single item description>,
+  "Category": <primary category of the largest or first expense>
+}
+
+CRITICAL RULES FOR MULTIPLE EXPENSES:
+- If the user mentions multiple separate items or categories (e.g. "أكل ب 50 ومواصلات ب 20 وصدقة ب 30" or "food 50, uber 60, supermarket 150"), you MUST separate them into distinct items in the "Items" array! NEVER lump them together into one single item.
+- If only one expense is mentioned, "Items" must contain exactly one item.
+- "Amount" at root must be the total sum of all items.
+
+Allowed categories (strictly choose from this list for each item):
 ${categoryListBlock(categories)}
 
-Rules:
-- Amount must be a plain number (no currency symbols).
+Egyptian Dialect Rules & Slang Numbers:
+- "باكو" = 1,000 | "باكويين" = 2,000 | "تلات بواكي" = 3,000 | "نص باكو" = 500
+- "أرنب" = 1,000,000 | "نص أرنب" = 500,000
+- "مية" = 100 | "ميتين" = 200 | "تلتمية" = 300 | "ربعمية" = 400 | "خمسمية" = 500
+- Amount must be a plain number (e.g., 1500, not "1500 EGP").
+- Keep Description in clear, natural Egyptian Arabic.
+- Sadqa, zakat, or donations go to "Sadqa".
 - If the category is unclear or missing, use "Not Settled".
-- Sadqa and charity money goes to "Sadqa".
-- If the person is unsure whether an amount was paid or returned, use "Not Settled"`;
+- If it mentions an installment or "قسط", prefer "Instalments" if available.`;
 
 const ENGLISH_SYSTEM_PROMPT = (currency: string, categories: string[]) => `You extract expense details from short English voice notes.
-Return ONLY a JSON object with exactly these keys:
-{"Amount": <number, in ${currency}, 0 if not mentioned>, "Description": <short English summary>, "Category": <one of the allowed categories>}
+The voice note can contain ONE single expense OR MULTIPLE distinct expenses in one sentence (e.g. "food 50 and transportation 20 and sadaqah 30").
 
-Allowed categories (choose exactly one, strictly):
-${categoryListBlock(categories)}
+Return ONLY a JSON object with this EXACT structure:
+{
+  "Items": [
+    {
+      "Amount": <number, in ${currency}>,
+      "Description": <short English summary>,
+      "Category": <one of the allowed categories>
+    }
+  ],
+  "Amount": <total sum of all items in ${currency}>,
+  "Description": <summary description of all items, or single item description>,
+  "Category": <primary category of the largest or first expense>
+}
 
-Rules:
+CRITICAL RULES:
+- If the user mentions multiple separate purchases or categories (e.g. "food 50 and transportation 20 and sadaqah 30"), you MUST separate them into distinct items in the "Items" array! NEVER aggregate them into one single item.
+- If only one expense is mentioned, "Items" must contain exactly one item.
 - Amount must be a plain number (no currency symbols).
 - If the category is unclear or missing, use "Not Settled".
 - Sadqa and charity money goes to "Sadqa".
-- If the person is unsure whether an amount was paid or returned, use "Not Settled"`;
+
+Allowed categories (strictly choose from this list for each item):
+${categoryListBlock(categories)}`;
 
 const ALBANIAN_SYSTEM_PROMPT = (currency: string, categories: string[]) => `You extract expense details from short Albanian voice notes.
-Çdo rezultat duhet të zgjidhet në formatin JSON me këtë çelës saktë:
-{"Amount": <number, në ${currency}, 0 nëse nuk përmendet>, "Description": <përmbledhje e thjeshtë në anglisht>, "Category": <një nga kategoritë e lejuara>}
+Return ONLY a JSON object with this EXACT structure:
+{
+  "Items": [
+    {
+      "Amount": <number, in ${currency}>,
+      "Description": <përmbledhje e thjeshtë>,
+      "Category": <one of the allowed categories>
+    }
+  ],
+  "Amount": <total sum in ${currency}>,
+  "Description": <përmbledhje>,
+  "Category": <kategoria kryesore>
+}
 
-Kategoritë e lejuara (zgjidh vetëm një, rreptësisht):
-${categoryListBlock(categories)}
-
-Rregulla:
-- Amounti duhet të jetë numër i thjeshtë (pa simbole valute).
-- Nëse kategoria është e paqartë ose mungon, përdor "Not Settled".
-- Sadqa dhe paratë e bamirësisë shkojnë te "Sadqa".
-- Nëse personi nuk është i sigurt nëse shuma është paguar apo kthyer, përdor "Not Settled"`;
+Kategoritë e lejuara:
+${categoryListBlock(categories)}`;
 
 const getSystemPrompt = (language: string, currency: string, categories: string[]) => {
   switch (language) {
@@ -227,22 +268,71 @@ export async function POST(req: Request) {
       }
     }
 
-    const amount = Number(parsed.Amount ?? parsed.amount ?? 0);
+    // Parse Items array if multiple items were extracted
+    const rawItems = Array.isArray(parsed.Items)
+      ? parsed.Items
+      : Array.isArray(parsed.items)
+      ? parsed.items
+      : [];
+    const items: Array<{ Amount: number; Description: string; Category: string }> = [];
+
+    for (const item of rawItems) {
+      if (typeof item === "object" && item !== null) {
+        const itemObj = item as Record<string, unknown>;
+        const itemAmt = Number(itemObj.Amount ?? itemObj.amount ?? 0);
+        const itemDesc =
+          typeof itemObj.Description === "string"
+            ? itemObj.Description
+            : typeof itemObj.description === "string"
+            ? itemObj.description
+            : "";
+        let itemCat = String(itemObj.Category ?? itemObj.category ?? "").trim();
+        if (!allowedCategories.includes(itemCat)) itemCat = "Not Settled";
+
+        if (Number.isFinite(itemAmt) && itemAmt > 0) {
+          items.push({
+            Amount: itemAmt,
+            Description: itemDesc || text,
+            Category: itemCat,
+          });
+        }
+      }
+    }
+
+    let totalAmount = Number(parsed.Amount ?? parsed.amount ?? 0);
+    if (items.length > 0) {
+      const calculatedSum = items.reduce((sum, i) => sum + i.Amount, 0);
+      if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
+        totalAmount = calculatedSum;
+      }
+    }
+
     const description =
       typeof parsed.Description === "string"
         ? parsed.Description
         : typeof parsed.description === "string"
-          ? parsed.description
-          : text;
+        ? parsed.description
+        : items.map((i) => i.Description).join("، ") || text;
+
     let category = String(parsed.Category ?? parsed.category ?? "").trim();
     if (!allowedCategories.includes(category)) {
-      category = "Not Settled";
+      category = items[0]?.Category || "Not Settled";
+    }
+
+    // If model didn't return an Items array but returned a valid single amount, wrap it
+    if (items.length === 0 && Number.isFinite(totalAmount) && totalAmount > 0) {
+      items.push({
+        Amount: totalAmount,
+        Description: description,
+        Category: category,
+      });
     }
 
     return NextResponse.json({
-      Amount: Number.isFinite(amount) ? amount : 0,
+      Amount: Number.isFinite(totalAmount) ? totalAmount : 0,
       Description: description,
       Category: category,
+      Items: items,
     });
   } catch (err) {
     console.error("extract error:", err);

@@ -12,28 +12,32 @@ function getRateLimitKey(): string {
 }
 
 function checkRateLimit(): { allowed: boolean; remaining: number; resetAt: number } {
-  const key = getRateLimitKey();
-  const now = Date.now();
-  const stored = localStorage.getItem(key);
+  try {
+    const key = getRateLimitKey();
+    const now = Date.now();
+    const stored = localStorage.getItem(key);
 
-  if (!stored) {
-    const resetAt = now + RATE_LIMIT_WINDOW_MS;
-    localStorage.setItem(key, JSON.stringify({ count: 1, resetAt }));
-    return { allowed: true, remaining: RATE_LIMIT_MAX_REQUESTS - 1, resetAt };
+    if (!stored) {
+      const resetAt = now + RATE_LIMIT_WINDOW_MS;
+      localStorage.setItem(key, JSON.stringify({ count: 1, resetAt }));
+      return { allowed: true, remaining: RATE_LIMIT_MAX_REQUESTS - 1, resetAt };
+    }
+
+    const { count, resetAt } = JSON.parse(stored);
+    if (now > resetAt) {
+      localStorage.setItem(key, JSON.stringify({ count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS }));
+      return { allowed: true, remaining: RATE_LIMIT_MAX_REQUESTS - 1, resetAt: now + RATE_LIMIT_WINDOW_MS };
+    }
+
+    if (count >= RATE_LIMIT_MAX_REQUESTS) {
+      return { allowed: false, remaining: 0, resetAt };
+    }
+
+    localStorage.setItem(key, JSON.stringify({ count: count + 1, resetAt }));
+    return { allowed: true, remaining: RATE_LIMIT_MAX_REQUESTS - count - 1, resetAt };
+  } catch {
+    return { allowed: true, remaining: RATE_LIMIT_MAX_REQUESTS, resetAt: Date.now() + RATE_LIMIT_WINDOW_MS };
   }
-
-  const { count, resetAt } = JSON.parse(stored);
-  if (now > resetAt) {
-    localStorage.setItem(key, JSON.stringify({ count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS }));
-    return { allowed: true, remaining: RATE_LIMIT_MAX_REQUESTS - 1, resetAt: now + RATE_LIMIT_WINDOW_MS };
-  }
-
-  if (count >= RATE_LIMIT_MAX_REQUESTS) {
-    return { allowed: false, remaining: 0, resetAt };
-  }
-
-  localStorage.setItem(key, JSON.stringify({ count: count + 1, resetAt }));
-  return { allowed: true, remaining: RATE_LIMIT_MAX_REQUESTS - count - 1, resetAt };
 }
 
 export default function SignInPage() {

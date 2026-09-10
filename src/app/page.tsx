@@ -2,245 +2,487 @@
 
 import React, { useState, useMemo } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-} from "recharts";
-import {
-  useDashboardData,
   useStore,
-  useCycles,
   useActiveCycle,
   useCycleDashboardData,
 } from "@/lib/store";
 import {
   CATEGORY_COLORS,
   formatAmount,
-  monthKey,
-  monthLabel,
   BudgetCycle,
-  formatDate,
 } from "@/lib/types";
+import { useTranslation } from "@/lib/i18n/context";
 
-const RING_CIRCUMFERENCE = 2 * Math.PI * 45;
+const categoryTranslations: Record<string, string> = {
+  Food: "أكل وشرب 🍔",
+  Transportation: "مواصلات وأوبر 🚗",
+  Lifestyle: "خروجات وحياة ☕",
+  "Not a necessity": "كماليات وفرفشة ✨",
+  Sadqa: "صدقة وخير 🤲",
+  "Not Settled": "معلقة ⏳",
+  Instalments: "أقساط 💳",
+  Bills: "فواتير واشتراكات 🧾",
+  "Gam'eya": "جمعيات 👥",
+  Pharmacy: "صيدلية وعلاج 💊",
+  Groceries: "سوبرماركت 🛒",
+};
+
+const categoryColorPalette: Record<string, string> = {
+  Food: "#f43f5e",
+  Transportation: "#00d2ff",
+  Lifestyle: "#a855f7",
+  "Not a necessity": "#e11d48",
+  Sadqa: "#f59e0b",
+  Pharmacy: "#ec4899",
+  Groceries: "#10b981",
+  Bills: "#3b82f6",
+  Instalments: "#6366f1",
+  "Gam'eya": "#14b8a6",
+  "Not Settled": "#64748b",
+};
 
 export default function Dashboard() {
-  const { state } = useStore();
-  const cycles = useCycles();
+  const router = useRouter();
+  const { state, setCurrency } = useStore();
   const activeCycle = useActiveCycle();
-  const [selectedCycleId, setSelectedCycleId] = useState<string | null>(null);
+  const { language, t } = useTranslation();
 
-  // Derived selection — no effect needed (initial useState runs before async store load)
+  const { totals, breakdown, pacing } = useCycleDashboardData(activeCycle?.id ?? "");
 
-  // Default to active cycle if none selected
-  const cycleId = selectedCycleId ?? activeCycle?.id;
-  const { totals, breakdown, pacing, trends } = useCycleDashboardData(cycleId ?? "");
-  const selectedCycle = cycles.find((c: BudgetCycle) => c.id === cycleId);
+  // Real calculations
+  const currency = state.currency || "EGP";
+  const daysInMonth = pacing.daysInMonth || 30;
+  const daysElapsed = Math.min(daysInMonth, Math.max(1, pacing.daysElapsed || 1));
+  const daysRemaining = Math.max(1, daysInMonth - daysElapsed);
 
-  const hasSpending = totals.spent > 0;
-  const donutTotal = breakdown.reduce((s, b) => s + b.total, 0);
-  const visibleGoals = state.goals.slice(0, 3);
+  // Safe disposable liquidity
+  const remainingLiquidity = totals.remaining;
+  const incomePool = totals.income > 0 ? totals.income : (totals.budget > 0 ? totals.budget : 0);
+  const spentAmount = totals.spent;
+  const budgetAmount = totals.budget > 0 ? totals.budget : incomePool;
+  const spentPercent = budgetAmount > 0 ? Math.min(100, Math.round((spentAmount / budgetAmount) * 1000) / 10) : 0;
+  const surplusRatio = Math.max(0, Math.round((100 - spentPercent) * 10) / 10);
 
-  const segments = React.useMemo(() => {
-    const offsets = breakdown.map((_, i) =>
-      breakdown.slice(0, i).reduce((sum, b) => sum + b.percent, 0)
-    );
-    return breakdown.map((b, i) => ({ ...b, offset: offsets[i] }));
+  // Pacing status & burn rate
+  const idealDailyBurn = budgetAmount > 0 ? Math.round(budgetAmount / daysInMonth) : 0;
+  const currentDailyBurn = Math.round(spentAmount / daysElapsed);
+  const recommendedDailyTarget = Math.max(0, Math.round(remainingLiquidity / daysRemaining));
+  const isOverPaced = idealDailyBurn > 0 && currentDailyBurn > idealDailyBurn && spentAmount > (idealDailyBurn * daysElapsed);
+  const overPaceAmount = Math.max(0, Math.round(spentAmount - (idealDailyBurn * daysElapsed)));
+
+  // Sadqa telemetry
+  const sadqaGoal = totals.sadqaGoal > 0 ? totals.sadqaGoal : Math.round(incomePool * 0.1);
+  const sadqaActual = totals.sadqaSpent;
+  const sadqaPercent = sadqaGoal > 0 ? Math.min(100, Math.round((sadqaActual / sadqaGoal) * 100)) : 0;
+  const sadqaRemaining = Math.max(0, sadqaGoal - sadqaActual);
+
+  // Goals
+  const primaryGoal = state.goals && state.goals.length > 0 ? state.goals[0] : null;
+  const goalProgress = primaryGoal && primaryGoal.targetAmount > 0
+    ? Math.min(100, Math.round((primaryGoal.currentAmount / primaryGoal.targetAmount) * 100))
+    : 0;
+
+  // Donut chart SVG segments calculation
+  const donutTotal = totals.spent;
+  const circumference = 2 * Math.PI * 48; // r=48 -> ~301.59
+  
+  const displayBreakdown = useMemo(() => {
+    return breakdown.slice(0, 6);
   }, [breakdown]);
 
+  const donutSegments = useMemo(() => {
+    let acc = 0;
+    const offsets: number[] = [];
+    for (const item of displayBreakdown) {
+      offsets.push(acc);
+      acc += item.percent;
+    }
+    return displayBreakdown.map((item, idx) => {
+      const strokeDasharray = `${(item.percent / 100) * circumference} ${circumference}`;
+      const strokeDashoffset = -((offsets[idx] / 100) * circumference);
+      const color = categoryColorPalette[item.category] || CATEGORY_COLORS[item.category] || "#8b5cf6";
+      return {
+        ...item,
+        color,
+        strokeDasharray,
+        strokeDashoffset,
+      };
+    });
+  }, [displayBreakdown, circumference]);
+
+  const currentDateStr = useMemo(() => {
+    const d = new Date();
+    return d.toLocaleDateString(language === "ar-eg" ? "ar-EG" : "en-US", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+  }, [language]);
+
   return (
-    <main className="flex-1 w-full flex flex-col gap-xl px-container-padding py-6 pb-28">
-      {/* Budget exceeded warning */}
-      {totals.budget > 0 && totals.remaining < 0 && (
-        <div className="bg-error/10 border border-error/30 rounded-xl px-4 py-3 flex items-start gap-3 animate-in fade-in slide-in-from-top-2 duration-300">
-          <span className="material-symbols-outlined text-error mt-0.5 flex-shrink-0">
-            warning
-          </span>
-          <div className="flex-1 min-w-0">
-            <p className="font-label-caps text-label-caps text-error leading-snug">
-              You&apos;ve overspent by{" "}
-              <span className="font-mono-data">{formatAmount(Math.abs(totals.remaining))} {state.currency}</span>
-            </p>
-            <p className="font-body-sm text-body-sm text-error/70 mt-0.5">
-              {totals.budget > 0
-                ? `Budget was ${formatAmount(totals.budget)} ${state.currency} · review in History`
-                : "Review your recent expenses."}
-            </p>
-          </div>
-          <a
-            href="/history"
-            className="flex-shrink-0 px-3 py-1.5 rounded-full bg-error/15 text-error font-label-caps text-label-caps hover:bg-error/25 transition-colors text-nowrap"
-          >
-            Review
-          </a>
-        </div>
-      )}
+    <main className="flex flex-col relative w-full pt-20 pb-32 bg-surface">
+      <div className="flex flex-col w-full px-4 gap-4">
+        {/* Ambient Atmospheric Glows */}
+        <div className="relative w-full">
+          <div className="absolute -top-10 right-4 w-48 h-48 bg-primary-container/10 rounded-full blur-3xl pointer-events-none"></div>
+          <div className="absolute top-48 -left-8 w-44 h-44 bg-secondary/10 rounded-full blur-3xl pointer-events-none"></div>
 
-      {/* Cycle selector */}
-      <section className="flex items-center justify-between">
-        <div>
-          <h2 className="font-headline-lg-mobile text-headline-lg-mobile text-on-surface">
-            {selectedCycle && selectedCycle.mode === "monthly" 
-              ? monthLabel(selectedCycle.month!)
-              : selectedCycle && selectedCycle.mode === "custom"
-                ? `${formatDate(selectedCycle.startDate!)} – ${selectedCycle.endDate ? formatDate(selectedCycle.endDate) : "Ongoing"}`
-                : "No cycle selected"}
-          </h2>
-          <p className="font-body-sm text-body-sm text-on-surface-variant">
-            {new Date().toLocaleDateString("en-GB", {
-              weekday: "long",
-              day: "numeric",
-              month: "long",
-            })}
-          </p>
-        </div>
-        <select
-          value={cycleId ?? ""}
-          onChange={(e) => e.target.value && setSelectedCycleId(e.target.value)}
-          className="bg-surface-container border border-outline-variant rounded-lg px-3 py-1 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
-        >
-          {cycles.map((cycle: BudgetCycle) => (
-            <option key={cycle.id} value={cycle.id}>
-              {cycle.mode === "monthly" 
-                ? monthLabel(cycle.month!)
-                : `${formatDate(cycle.startDate!)} – ${cycle.endDate ? formatDate(cycle.endDate) : "Ongoing"}`}
-              {cycle.isActive && " (Active)"}
-            </option>
-          ))}
-        </select>
-      </section>
+          {/* Hero Card: Liquidity & Monthly Balance Envelope */}
+          <section className="relative w-full rounded-2xl bg-surface-container p-6 shadow-xl overflow-hidden border border-white/5">
+            {/* Faint Radial Background Sheen */}
+            <div className="absolute top-0 right-0 w-64 h-64 bg-gradient-to-bl from-primary-container/10 via-transparent to-transparent pointer-events-none"></div>
 
-      {/* Summary Dashboard (Bento Grid Style) */}
-      <section className="grid grid-cols-2 gap-stack-gap">
-        <div className="col-span-2 glass-card rounded-xl p-md flex flex-col justify-between h-32 relative overflow-hidden group hover:shadow-[0px_10px_25px_-5px_rgba(0,0,0,0.5)] transition-all">
-          <div className="absolute -right-4 -top-4 w-24 h-24 bg-primary/10 rounded-full blur-xl group-hover:bg-primary/20 transition-colors"></div>
-          <div className="flex items-center gap-xs text-on-surface-variant">
-            <span className="material-symbols-outlined text-[18px]">
-              account_balance
-            </span>
-            <h3 className="text-[12px] leading-[16px] tracking-[0.05em] font-semibold">
-              Month&apos;s Income
-            </h3>
-          </div>
-          <div className="mt-auto">
-            <p className="text-[14px] leading-[20px] font-medium text-on-surface-variant">
-              {state.currency}
-            </p>
-            <p className="text-[24px] leading-[32px] font-bold text-on-surface">
-              {formatAmount(totals.income)}
-            </p>
-          </div>
+            {/* Top Row: Date Pill & Currency Toggle */}
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-container-high border border-white/5">
+                <span className="w-1.5 h-1.5 rounded-full bg-primary-container animate-pulse"></span>
+                <span className="font-label-sm text-label-sm text-on-surface-variant font-medium">
+                  {currentDateStr}
+                </span>
+              </div>
+              <div className="inline-flex p-0.5 rounded-full bg-surface-container-lowest border border-white/5">
+                <button
+                  onClick={() => setCurrency("EGP")}
+                  className={`px-2.5 py-0.5 rounded-full font-label-sm text-label-sm transition-all ${
+                    currency === "EGP"
+                      ? "bg-surface-container-high text-primary font-semibold shadow-sm"
+                      : "text-on-surface-variant hover:text-on-surface"
+                  }`}
+                >
+                  EGP
+                </button>
+                <button
+                  onClick={() => setCurrency("USD")}
+                  className={`px-2.5 py-0.5 rounded-full font-label-sm text-label-sm transition-all ${
+                    currency === "USD"
+                      ? "bg-surface-container-high text-primary font-semibold shadow-sm"
+                      : "text-on-surface-variant hover:text-on-surface"
+                  }`}
+                >
+                  USD
+                </button>
+              </div>
+            </div>
+
+            {/* Balance Telemetry */}
+            <div className="flex flex-col mb-5">
+              <span className="font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">
+                {language === "ar-eg" ? "صافي السيولة المتبقية" : "Remaining Safe Liquidity"}
+              </span>
+              <div className="flex items-baseline gap-2 mt-0.5">
+                <span className="font-display-hero-mobile text-display-hero-mobile text-primary-container font-bold tracking-tight font-tabular-balance">
+                  {formatAmount(remainingLiquidity)}
+                </span>
+                <span className="font-title-md text-title-md text-primary font-medium">
+                  {currency}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 mt-1 text-on-surface-variant">
+                <span className="material-symbols-outlined text-[16px] text-primary-fixed-dim">trending_up</span>
+                <span className="font-body-sm text-body-sm text-on-surface-variant">
+                  {language === "ar-eg" ? "إجمالي الدخل المتاح" : "Income pool"}{" "}
+                  <span className="text-on-surface font-semibold font-tabular-item">
+                    {formatAmount(incomePool)} {currency}
+                  </span>
+                </span>
+              </div>
+            </div>
+
+            {/* Linear Dual Telemetry Progress Meter */}
+            <div className="w-full bg-surface-container-lowest rounded-full h-2.5 p-0.5 mb-4 overflow-hidden relative border border-white/5">
+              <div className="flex h-full w-full rounded-full overflow-hidden">
+                <div
+                  className="bg-error h-full transition-all duration-700"
+                  style={{ width: `${Math.min(100, spentPercent)}%` }}
+                  title={`Spent: ${formatAmount(spentAmount)} ${currency}`}
+                ></div>
+                <div
+                  className="bg-primary-container h-full transition-all duration-700 shadow-[0_0_12px_rgba(0,245,160,0.6)]"
+                  style={{ width: `${Math.max(0, 100 - spentPercent)}%` }}
+                  title={`Remaining: ${formatAmount(remainingLiquidity)} ${currency}`}
+                ></div>
+              </div>
+            </div>
+
+            {/* Metrics Dual Split Bar */}
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <div className="flex flex-col p-3 rounded-xl bg-surface-container-high/60 border border-white/5">
+                <div className="flex items-center gap-1 text-error mb-0.5">
+                  <span className="material-symbols-outlined text-[15px]">arrow_downward</span>
+                  <span className="font-label-sm text-label-sm font-semibold uppercase">
+                    {language === "ar-eg" ? "إجمالي المصروف" : "Total Spent"}
+                  </span>
+                </div>
+                <span className="font-tabular-balance text-headline-sm text-on-surface font-bold">
+                  {formatAmount(spentAmount)}{" "}
+                  <span className="font-label-sm text-label-sm text-on-surface-variant font-normal">
+                    {currency}
+                  </span>
+                </span>
+                <span className="font-body-sm text-body-sm text-on-surface-variant mt-0.5">
+                  {spentPercent}% {language === "ar-eg" ? "من الميزانية" : "of monthly budget"}
+                </span>
+              </div>
+
+              <div className="flex flex-col p-3 rounded-xl bg-surface-container-high/60 border border-white/5">
+                <div className="flex items-center gap-1 text-primary-container mb-0.5">
+                  <span className="material-symbols-outlined text-[15px]">savings</span>
+                  <span className="font-label-sm text-label-sm font-semibold uppercase">
+                    {language === "ar-eg" ? "نسبة الأمان" : "Surplus Ratio"}
+                  </span>
+                </div>
+                <span className="font-tabular-balance text-headline-sm text-primary-container font-bold">
+                  {surplusRatio}%
+                </span>
+                <span className="font-body-sm text-body-sm text-on-surface-variant mt-0.5">
+                  {daysRemaining} {language === "ar-eg" ? "يوم للتجديد" : "days to rollover"}
+                </span>
+              </div>
+            </div>
+          </section>
         </div>
 
-        <div className="col-span-1 glass-card rounded-xl p-md flex flex-col justify-between h-32 relative overflow-hidden group hover:shadow-[0px_10px_25px_-5px_rgba(0,0,0,0.5)] transition-all border-l-4 border-l-error">
-          <div className="flex items-center gap-xs text-on-surface-variant">
-            <span className="material-symbols-outlined text-[18px] text-error">
-              trending_down
-            </span>
-            <h3 className="text-[12px] leading-[16px] tracking-[0.05em] font-semibold text-error">
-              Total Spent
-            </h3>
-          </div>
-          <div className="mt-auto">
-            <p className="text-[14px] leading-[20px] font-medium text-error/80">{state.currency}</p>
-            <p className="text-[20px] leading-[28px] font-semibold text-error">
-              {formatAmount(totals.spent)}
-            </p>
-          </div>
-        </div>
+        {/* Budget Pacing Alert Ribbon (Friction Warning & Burn Envelope) */}
+        <section className="w-full rounded-2xl bg-surface-container p-4 shadow-md relative overflow-hidden border border-white/5">
+          <div className="flex items-start gap-3">
+            <div className={`w-9 h-9 rounded-xl ${isOverPaced ? "bg-error-container/40 text-error" : "bg-primary-container/15 text-primary-container"} flex items-center justify-center shrink-0`}>
+              <span className="material-symbols-outlined text-[20px]">
+                {isOverPaced ? "speed" : "verified"}
+              </span>
+            </div>
+            <div className="flex flex-col min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-1 flex-wrap">
+                <span className={`font-label-md text-label-md font-semibold uppercase tracking-wider ${isOverPaced ? "text-error" : "text-primary-container"}`}>
+                  {isOverPaced
+                    ? `${formatAmount(overPaceAmount)} ${currency} ${language === "ar-eg" ? "فوق المعدل الآمن" : "Over Pace"}`
+                    : (language === "ar-eg" ? "المعدل منضبط وممتاز" : "Optimal Pacing Tempo")}
+                </span>
+                <span className={`px-2 py-0.5 rounded-full font-label-sm text-label-sm ${isOverPaced ? "bg-error-container/60 text-on-error-container" : "bg-primary-container/15 text-primary-container"}`}>
+                  {language === "ar-eg" ? `يوم ${Math.min(daysInMonth, daysElapsed)} من ${daysInMonth}` : `Day ${Math.min(daysInMonth, daysElapsed)} of ${daysInMonth}`}
+                </span>
+              </div>
+              <p className="font-body-md text-body-md text-on-surface mt-1 leading-snug">
+                {language === "ar-eg" ? "الإنفاق الموصى به: " : "Recommended target: "}
+                <span className="font-semibold text-primary">
+                  ≈ {formatAmount(recommendedDailyTarget)} {currency}/{language === "ar-eg" ? "يوم" : "day"}
+                </span>{" "}
+                {language === "ar-eg"
+                  ? (daysRemaining === 1
+                      ? "ليوم واحد متبقي."
+                      : daysRemaining <= 10
+                      ? `للـ ${daysRemaining} أيام المتبقية.`
+                      : `للـ ${daysRemaining} يوماً متبقياً.`)
+                  : `for remaining ${daysRemaining} days.`}
+              </p>
 
-        <div className="col-span-1 glass-card rounded-xl p-md flex flex-col justify-between h-32 relative overflow-hidden group hover:shadow-[0px_10px_25px_-5px_rgba(0,0,0,0.5)] transition-all border-l-4 border-l-secondary">
-          <div className="flex items-center gap-xs text-on-surface-variant">
-            <span className="material-symbols-outlined text-[18px] text-secondary">
-              account_balance_wallet
-            </span>
-            <h3 className="text-[12px] leading-[16px] tracking-[0.05em] font-semibold text-secondary">
-              Remaining
-            </h3>
-          </div>
-          <div className="mt-auto">
-            <p className="text-[14px] leading-[20px] font-medium text-secondary/80">
-              {state.currency}
-            </p>
-            <p
-              className={`text-[20px] leading-[28px] font-semibold ${
-                totals.remaining < 0 ? "text-error" : "text-secondary"
-              }`}
-            >
-              {formatAmount(totals.remaining)}
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* Complex Layout Row */}
-      <div className="flex flex-col gap-xl">
-        {/* Category Breakdown Donut */}
-        <section className="glass-card rounded-xl p-lg flex flex-col gap-md">
-          <h2 className="text-[20px] leading-[28px] font-semibold text-on-surface flex items-center gap-2">
-            <span className="material-symbols-outlined text-primary">pie_chart</span>
-            Category Breakdown
-          </h2>
-          {!hasSpending ? (
-            <EmptyChart label="No spending recorded this month yet." />
-          ) : (
-            <div className="flex flex-row items-center justify-between mt-4">
-              <div className="relative w-32 h-32 flex-shrink-0">
-                <svg className="w-full h-full transform -rotate-90" viewBox="0 0 100 100">
+              {/* Enhanced Kinetic FinTech Pacing Graph */}
+              <div className="w-full h-14 mt-3 relative overflow-hidden rounded-xl bg-surface-container-lowest/60 p-1 border border-white/5">
+                <svg className="w-full h-full" fill="none" preserveAspectRatio="none" viewBox="0 0 320 54">
+                  <defs>
+                    <linearGradient id="pacingAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor={isOverPaced ? "#f43f5e" : "#00f5a0"} stopOpacity="0.32" />
+                      <stop offset="100%" stopColor={isOverPaced ? "#f43f5e" : "#00f5a0"} stopOpacity="0.0" />
+                    </linearGradient>
+                    <filter id="pacingGlow" x="-20%" y="-20%" width="140%" height="140%">
+                      <feGaussianBlur stdDeviation="2.5" result="blur" />
+                      <feMerge>
+                        <feMergeNode in="blur" />
+                        <feMergeNode in="SourceGraphic" />
+                      </feMerge>
+                    </filter>
+                  </defs>
+                  {/* Ideal Pace Guideline (Dotted) */}
+                  <line stroke="#64748b" strokeDasharray="3 3" strokeOpacity="0.4" strokeWidth="1.5" x1="0" x2="320" y1="46" y2="16" />
+                  {/* Gradient Area Fill */}
+                  <path
+                    d={isOverPaced
+                      ? "M 0 46 Q 90 44 160 26 T 230 15 L 230 54 L 0 54 Z"
+                      : "M 0 46 Q 90 42 160 36 T 230 32 L 230 54 L 0 54 Z"}
+                    fill="url(#pacingAreaGrad)"
+                  />
+                  {/* Trajectory Spline */}
+                  <path
+                    d={isOverPaced
+                      ? "M 0 46 Q 90 44 160 26 T 230 15"
+                      : "M 0 46 Q 90 42 160 36 T 230 32"}
+                    stroke={isOverPaced ? "#f43f5e" : "#00f5a0"}
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    filter="url(#pacingGlow)"
+                  />
+                  {/* Projected Trajectory */}
+                  <path
+                    d={isOverPaced ? "M 230 15 L 320 6" : "M 230 32 L 320 22"}
+                    stroke={isOverPaced ? "#f43f5e" : "#00f5a0"}
+                    strokeDasharray="4 4"
+                    strokeOpacity="0.5"
+                    strokeWidth="1.5"
+                  />
+                  {/* Telemetry Radar Ping */}
                   <circle
-                    cx="50"
-                    cy="50"
-                    fill="transparent"
-                    r="40"
-                    stroke="var(--color-surface-container-high)"
-                    strokeWidth="15"
-                  ></circle>
-                  {segments.map((b) => (
+                    cx="230"
+                    cy={isOverPaced ? 15 : 32}
+                    r="7"
+                    fill={isOverPaced ? "#f43f5e" : "#00f5a0"}
+                    className="animate-ping opacity-35"
+                  />
+                  <circle
+                    cx="230"
+                    cy={isOverPaced ? 15 : 32}
+                    r="4.5"
+                    fill={isOverPaced ? "#93000a" : "#003921"}
+                    stroke={isOverPaced ? "#f43f5e" : "#00f5a0"}
+                    strokeWidth="2"
+                  />
+                </svg>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Sadqa & Barakah Allocation Card (Cultural Pillar Widget) */}
+        <section className="w-full rounded-2xl bg-surface-container p-4 shadow-md relative overflow-hidden border border-white/5">
+          <div className="absolute -right-6 -bottom-6 w-32 h-32 bg-secondary/10 rounded-full blur-2xl pointer-events-none"></div>
+          <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-lg bg-secondary-container/30 text-secondary flex items-center justify-center">
+                <span className="material-symbols-outlined text-[18px]">volunteer_activism</span>
+              </div>
+              <div>
+                <h3 className="font-headline-sm text-headline-sm text-on-surface font-semibold leading-none">
+                  {language === "ar-eg" ? "الصدقة والبركة" : "Sadqa & Barakah"}
+                </h3>
+                <span className="font-label-sm text-label-sm text-on-surface-variant">
+                  {language === "ar-eg" ? "المستهدف الشهري (10%)" : "Monthly Allocation Goal (10%)"}
+                </span>
+              </div>
+            </div>
+            <span className="px-2.5 py-0.5 rounded-full bg-secondary-fixed/20 text-secondary-fixed-dim font-label-sm text-label-sm font-semibold">
+              {sadqaPercent}% {language === "ar-eg" ? "مكتمل" : "Done"}
+            </span>
+          </div>
+
+          {/* Interactive Progress Info */}
+          <div className="flex items-baseline justify-between mt-3 mb-1.5">
+            <div className="flex items-baseline gap-1">
+              <span className="font-tabular-balance text-tabular-balance text-secondary font-bold">
+                {formatAmount(sadqaActual)}
+              </span>
+              <span className="font-body-sm text-body-sm text-on-surface-variant font-tabular-item">
+                / {formatAmount(sadqaGoal)} {currency}
+              </span>
+            </div>
+            <span className="font-label-sm text-label-sm text-secondary-fixed">
+              {formatAmount(sadqaRemaining)} {currency} {language === "ar-eg" ? "متبقي" : "remaining"}
+            </span>
+          </div>
+
+          {/* Amber Glow Bar */}
+          <div className="w-full bg-surface-container-lowest rounded-full h-2 overflow-hidden relative border border-white/5">
+            <div
+              className="h-full bg-secondary rounded-full shadow-[0_0_12px_rgba(255,198,64,0.7)] transition-all duration-700"
+              style={{ width: `${sadqaPercent}%` }}
+            ></div>
+          </div>
+
+          <div className="flex items-center justify-between mt-3 pt-1 text-on-surface-variant text-body-sm">
+            <span>{language === "ar-eg" ? "نية الصدقة والبركة مستمرة" : "Blessing your wealth & surplus"}</span>
+            <Link
+              href="/add"
+              className="flex items-center gap-1 font-label-sm text-label-sm text-secondary hover:text-secondary-fixed-dim transition-colors"
+            >
+              <span>{language === "ar-eg" ? "إخراج صدقة" : "Contribute"}</span>
+              <span className="material-symbols-outlined text-[14px]">north_east</span>
+            </Link>
+          </div>
+        </section>
+
+        {/* Interactive Category Breakdown Card */}
+        <section className="w-full rounded-2xl bg-surface-container p-6 shadow-md flex flex-col gap-4 border border-white/5">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="font-headline-sm text-headline-sm text-on-surface font-semibold">
+                {language === "ar-eg" ? "توزيع المصروفات" : "Spend Distribution"}
+              </h3>
+              <p className="font-body-sm text-body-sm text-on-surface-variant">
+                {language === "ar-eg" ? "تحليل الفئات للدورة الحالية" : "Telemetry by spending category"}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Link
+                href="/master-sheet"
+                className="px-3 py-1 rounded-full bg-surface-container-high text-primary font-label-sm text-label-sm hover:bg-surface-bright transition-colors border border-white/5"
+              >
+                {language === "ar-eg" ? "التقرير الشامل" : "Master Report"}
+              </Link>
+              <Link
+                href="/history"
+                className="px-3 py-1 rounded-full bg-surface-container-high text-on-surface font-label-sm text-label-sm hover:bg-surface-bright transition-colors border border-white/5"
+              >
+                {language === "ar-eg" ? "التفاصيل" : "Insights"}
+              </Link>
+            </div>
+          </div>
+
+          {/* Visual Donut Chart + Legend Split */}
+          {displayBreakdown.length === 0 ? (
+            <div className="p-6 rounded-xl bg-surface-container-low flex flex-col items-center justify-center text-center gap-2 border border-white/5">
+              <span className="material-symbols-outlined text-[32px] text-on-surface-variant/40">pie_chart</span>
+              <p className="font-body-md text-body-md text-on-surface font-semibold">
+                {t.dashboard.noSpending}
+              </p>
+              <p className="font-body-sm text-body-sm text-on-surface-variant">
+                {language === "ar-eg" ? "اضغط على زرار المايك وسجّل أول مصروف بالصوت" : "Tap the mic button to log your first voice expense"}
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-col sm:flex-row items-center gap-6">
+              {/* Inline SVG Donut Chart with Radiant Centers */}
+              <div className="relative w-40 h-40 shrink-0 flex items-center justify-center">
+                <svg className="w-full h-full transform -rotate-90" viewBox="0 0 120 120">
+                  <circle cx="60" cy="60" fill="none" r="48" stroke="#1c2b3c" strokeWidth="12" />
+                  {donutSegments.map((seg, i) => (
                     <circle
-                      key={b.category}
-                      cx="50"
-                      cy="50"
-                      fill="transparent"
-                      r="40"
-                      stroke={CATEGORY_COLORS[b.category]}
-                      strokeWidth="15"
-                      strokeDasharray={`${b.percent} ${100 - b.percent}`}
-                      strokeDashoffset={-b.offset}
-                      pathLength={100}
+                      key={i}
+                      cx="60"
+                      cy="60"
+                      fill="none"
+                      r="48"
+                      stroke={seg.color}
+                      strokeDasharray={seg.strokeDasharray}
+                      strokeDashoffset={seg.strokeDashoffset}
+                      strokeLinecap="round"
+                      strokeWidth="12"
                       className="transition-all duration-500"
-                    ></circle>
+                    />
                   ))}
                 </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                  <span className="text-[12px] leading-[16px] tracking-[0.05em] font-semibold text-on-surface-variant">
-                    Total
-                  </span>
-                  <span className="text-[14px] leading-[20px] font-medium text-on-surface">
+                {/* Donut Center Text */}
+                <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                  <span className="font-headline-sm text-headline-sm font-bold text-on-surface tracking-tight font-tabular-balance">
                     {formatAmount(donutTotal)}
+                  </span>
+                  <span className="font-label-sm text-label-sm text-on-surface-variant uppercase">
+                    {currency} Total
                   </span>
                 </div>
               </div>
-              <div className="flex flex-col gap-stack-gap flex-1 ml-lg">
-                {breakdown.map((b) => (
-                  <div key={b.category} className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div
-                        className="w-3 h-3 rounded-full"
-                        style={{ backgroundColor: CATEGORY_COLORS[b.category] }}
-                      ></div>
-                      <span className="text-[14px] leading-[20px] font-normal text-on-surface-variant">
-                        {b.category}
+
+              {/* Categories Mini Legend with Modern Jewel Tones */}
+              <div className="grid grid-cols-2 w-full gap-x-4 gap-y-2">
+                {donutSegments.map((item, i) => (
+                  <div key={i} className="flex items-center justify-between p-2 rounded-xl bg-surface-container-low border border-white/5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-2.5 h-2.5 rounded-full shrink-0 shadow-sm" style={{ backgroundColor: item.color }}></span>
+                      <span className="font-body-sm text-body-sm text-on-surface truncate">
+                        {categoryTranslations[item.category] || item.category}
                       </span>
                     </div>
-                    <span className="text-[14px] leading-[20px] font-medium text-on-surface">
-                      {b.percent}%
+                    <span className="font-label-sm text-label-sm text-on-surface-variant font-semibold font-tabular-item">
+                      {item.percent}%
                     </span>
                   </div>
                 ))}
@@ -249,322 +491,98 @@ export default function Dashboard() {
           )}
         </section>
 
-        {/* Savings Goals Rings */}
-        <section className="glass-card rounded-xl p-lg flex flex-col gap-md">
-          <h2 className="text-[20px] leading-[28px] font-semibold text-on-surface flex items-center gap-2">
-            <span className="material-symbols-outlined text-tertiary">savings</span>
-            Savings Goals
-          </h2>
-          {visibleGoals.length === 0 ? (
-            <div className="flex flex-col items-center gap-3 py-8 text-center">
-              <p className="font-body-sm text-body-sm text-on-surface-variant">
-                No savings goals yet.
-              </p>
+        {/* Savings Goals Preview (Kinetic Milestone Widget) */}
+        <section className="w-full rounded-2xl bg-surface-container p-4 shadow-md border border-white/5" id="goals-section">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-lg bg-surface-container-highest flex items-center justify-center text-primary-container">
+                <span className="material-symbols-outlined text-[20px]">flag</span>
+              </div>
+              <div>
+                <h4 className="font-title-md text-title-md text-on-surface font-semibold leading-none">
+                  {language === "ar-eg" ? "أهداف الادخار والتحويش" : "Savings Goals"}
+                </h4>
+                <span className="font-label-sm text-label-sm text-on-surface-variant">
+                  {state.goals.length} {language === "ar-eg" ? "أهداف نشطة" : "active target(s)"}
+                </span>
+              </div>
+            </div>
+            <Link
+              href="/settings"
+              className="flex items-center gap-1 px-3 py-1 rounded-full bg-primary-container text-on-primary-container font-label-sm text-label-sm font-semibold hover:opacity-95 transition-opacity shadow-[0_0_16px_rgba(0,245,160,0.3)]"
+            >
+              <span className="material-symbols-outlined text-[16px]">add</span>
+              <span>{language === "ar-eg" ? "إضافة هدف" : "Quick Add"}</span>
+            </Link>
+          </div>
+
+          {/* Goal Card Item or Real Empty State */}
+          {!primaryGoal ? (
+            <div className="p-4 rounded-xl bg-surface-container-high/40 flex flex-col items-center justify-center text-center gap-3 border border-white/5 py-6">
+              <div className="w-11 h-11 rounded-2xl bg-surface-container-highest flex items-center justify-center text-primary-container">
+                <span className="material-symbols-outlined text-[22px]">savings</span>
+              </div>
+              <div className="flex flex-col gap-1 max-w-xs">
+                <p className="font-title-md text-title-md text-on-surface font-semibold">
+                  {t.dashboard.savingsGoalsTitle}
+                </p>
+                <p className="font-body-sm text-body-sm text-on-surface-variant font-medium">
+                  {t.dashboard.noSavingsGoals}
+                </p>
+              </div>
               <Link
                 href="/settings"
-                className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-primary text-on-primary font-label-caps text-label-caps hover:brightness-110 transition-all"
+                className="px-4 py-1.5 rounded-full bg-primary-container text-on-primary-container font-label-sm text-label-sm font-semibold hover:opacity-95 transition-opacity shadow-[0_0_14px_rgba(0,245,160,0.3)]"
               >
-                <span className="material-symbols-outlined text-[18px]">add</span>
-                Create one
+                {t.dashboard.createGoal}
               </Link>
             </div>
           ) : (
-            <div className="flex gap-lg justify-around items-center mt-4 h-full">
-              {visibleGoals.map((goal) => {
-                const percent =
-                  goal.targetAmount > 0
-                    ? Math.min(100, (goal.currentAmount / goal.targetAmount) * 100)
-                    : 0;
-                const dashoffset = RING_CIRCUMFERENCE * (1 - percent / 100);
-                const done = percent >= 100;
-                return (
-                  <Link
-                    key={goal.id}
-                    href="/settings"
-                    className="flex flex-col items-center gap-sm"
-                  >
-                    <div className="relative w-24 h-24">
-                      <svg
-                        className="w-full h-full transform -rotate-90"
-                        viewBox="0 0 100 100"
-                      >
-                        <circle
-                          cx="50"
-                          cy="50"
-                          fill="transparent"
-                          r="45"
-                          stroke="var(--color-surface-container-high)"
-                          strokeWidth="8"
-                        ></circle>
-                        <circle
-                          className="progress-ring"
-                          cx="50"
-                          cy="50"
-                          fill="transparent"
-                          r="45"
-                          stroke={done ? "#fbbf24" : "var(--color-secondary)"}
-                          strokeDasharray={RING_CIRCUMFERENCE}
-                          strokeDashoffset={dashoffset}
-                          strokeLinecap="round"
-                          strokeWidth="8"
-                        ></circle>
-                      </svg>
-                      <div className="absolute inset-0 flex flex-col items-center justify-center">
-                        <span
-                          className="material-symbols-outlined"
-                          style={{
-                            color: done ? "#fbbf24" : "var(--color-secondary)",
-                            fontVariationSettings: "'FILL' 1",
-                            fontSize: "24px",
-                          }}
-                        >
-                          {done ? "celebration" : "savings"}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="text-center mt-2 max-w-[110px]">
-                      <p className="text-[14px] leading-[20px] font-normal text-on-surface truncate">
-                        {goal.title}
-                      </p>
-                      <p
-                        className={`text-[14px] leading-[20px] font-medium ${
-                          done ? "text-tertiary" : "text-secondary"
-                        }`}
-                      >
-                        {Math.round(percent)}%
-                      </p>
-                    </div>
-                  </Link>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        {/* Sadqa Progress */}
-        <section className="glass-card rounded-xl p-lg flex flex-col gap-md">
-          <h2 className="text-[20px] leading-[28px] font-semibold text-on-surface flex items-center gap-2">
-            <span className="material-symbols-outlined text-tertiary">volunteer_activism</span>
-            Sadqa Tracker
-          </h2>
-          {totals.sadqaGoal > 0 ? (
-            <div className="flex flex-col gap-4 mt-4">
+            <div className="p-3 rounded-xl bg-surface-container-high/70 flex flex-col gap-2 border border-white/5">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full" style={{ backgroundColor: CATEGORY_COLORS.Sadqa }}></div>
-                  <span className="text-[14px] leading-[20px] font-normal text-on-surface-variant">Sadqa Goal</span>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-surface-container-lowest flex items-center justify-center shrink-0 text-primary-container">
+                    <span className="material-symbols-outlined text-[22px]">
+                      savings
+                    </span>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="font-tabular-item text-tabular-item text-on-surface truncate leading-tight">
+                      {primaryGoal.title}
+                    </p>
+                    <span className="font-body-sm text-body-sm text-on-surface-variant">
+                      {primaryGoal.targetDate ? `Target: ${primaryGoal.targetDate}` : (language === "ar-eg" ? "هدف تحويش نشط" : "Active Target")}
+                    </span>
+                  </div>
                 </div>
-                <span className="text-[14px] leading-[20px] font-medium text-on-surface">
-                  {formatAmount(totals.sadqaSpent)} / {formatAmount(totals.sadqaGoal)} {state.currency}
-                </span>
+                <div className="text-end shrink-0">
+                  <span className="font-tabular-item text-tabular-item text-primary-container font-bold">
+                    {formatAmount(primaryGoal.currentAmount)}
+                  </span>
+                  <span className="font-label-sm text-label-sm text-on-surface-variant block">
+                    / {formatAmount(primaryGoal.targetAmount)} {currency}
+                  </span>
+                </div>
               </div>
-              <div className="h-2.5 rounded-full bg-surface/70 overflow-hidden">
+
+              {/* Segmented Bar Meter */}
+              <div className="w-full bg-surface-container-lowest rounded-full h-2 overflow-hidden relative border border-white/5">
                 <div
-                  className="h-full rounded-full transition-all duration-500"
-                  style={{
-                    width: `${Math.min(100, (totals.sadqaSpent / totals.sadqaGoal) * 100)}%`,
-                    background: "linear-gradient(90deg, #fbbf24, #ffb783)",
-                  }}
+                  className="h-full bg-primary-container rounded-full shadow-[0_0_10px_rgba(0,245,160,0.5)] transition-all duration-500"
+                  style={{ width: `${goalProgress}%` }}
                 ></div>
               </div>
-              <p className={`font-body-sm text-body-sm ${totals.sadqaSpent > totals.sadqaGoal ? "text-tertiary" : "text-on-surface-variant"}`}>
-                {totals.sadqaSpent >= totals.sadqaGoal
-                  ? `Goal achieved! ${formatAmount(totals.sadqaSpent - totals.sadqaGoal)} over`
-                  : `${formatAmount(totals.sadqaGoal - totals.sadqaSpent)} remaining to reach goal`}
-              </p>
-            </div>
-          ) : (
-            <p className="font-body-sm text-body-sm text-on-surface-variant mt-4">
-              Set a Sadqa goal in Settings to track progress.
-            </p>
-          )}
-        </section>
 
-        {/* Budget Pacing */}
-        <section className="glass-card rounded-xl p-lg flex flex-col gap-md">
-          <h2 className="text-[20px] leading-[28px] font-semibold text-on-surface flex items-center gap-2">
-            <span className="material-symbols-outlined text-primary">show_chart</span>
-            Budget Pacing
-          </h2>
-          {totals.budget === 0 ? (
-            <EmptyChart
-              label="Set your monthly income in Settings to see pacing."
-              actionHref="/settings"
-              actionLabel="Set income"
-            />
-          ) : (
-            <>
-              {pacing.paceDelta !== null && (
-                <div className="flex flex-col gap-0.5">
-                  <p className={`font-label-caps text-label-caps ${pacing.paceDelta >= 0 ? "text-secondary" : "text-error"}`}>
-                    {pacing.paceDelta >= 0
-                      ? `${formatAmount(pacing.paceDelta)} ${state.currency} under pace`
-                      : `${formatAmount(-pacing.paceDelta)} ${state.currency} over pace`}
-                  </p>
-                  {pacing.safeDailySpend !== null && (
-                    <p className="font-body-sm text-body-sm text-on-surface-variant">
-                      Safe to spend ≈{" "}
-                      <span className="font-mono-data text-mono-data text-on-surface">
-                        {formatAmount(pacing.safeDailySpend)} {state.currency}
-                      </span>{" "}
-                      / day for the rest of the month.
-                    </p>
-                  )}
-                </div>
-              )}
-              <div className="h-48 mt-4">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart
-                    data={pacing.points}
-                    margin={{ top: 5, right: 0, left: -20, bottom: 0 }}
-                  >
-                    <CartesianGrid
-                      strokeDasharray="3 3"
-                      stroke="var(--color-outline-variant)"
-                      vertical={false}
-                    />
-                    <XAxis
-                      dataKey="day"
-                      stroke="var(--color-on-surface-variant)"
-                      fontSize={12}
-                      tickLine={false}
-                      axisLine={false}
-                      interval="preserveStartEnd"
-                    />
-                    <YAxis
-                      stroke="var(--color-on-surface-variant)"
-                      fontSize={12}
-                      tickLine={false}
-                      axisLine={false}
-                      domain={[0, totals.budget]}
-                      tickFormatter={(v: number) => `${Math.round(v / 1000)}k`}
-                    />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: "var(--color-surface-container-high)",
-                        borderColor: "var(--color-outline-variant)",
-                        borderRadius: "8px",
-                      }}
-                      itemStyle={{ color: "var(--color-on-surface)" }}
-                      formatter={(value, name) =>
-                        value === null || value === undefined
-                          ? null
-                          : [
-                              `${formatAmount(Number(value))} ${state.currency}`,
-                              name === "ideal" ? "Ideal remaining" : "Actual remaining",
-                            ]
-                      }
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="ideal"
-                      stroke="var(--color-outline)"
-                      strokeWidth={2}
-                      strokeDasharray="5 5"
-                      dot={false}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="remaining"
-                      stroke="var(--color-primary)"
-                      strokeWidth={3}
-                      dot={{ r: 4, fill: "var(--color-primary)" }}
-                      connectNulls={false}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
+              <div className="flex items-center justify-between text-on-surface-variant font-label-sm text-label-sm">
+                <span>{goalProgress}% {language === "ar-eg" ? "مكتمل" : "accumulated"}</span>
+                <span className="text-primary font-semibold">
+                  {formatAmount(Math.max(0, primaryGoal.targetAmount - primaryGoal.currentAmount))} {currency} {language === "ar-eg" ? "متبقية" : "to go"}
+                </span>
               </div>
-            </>
-          )}
-        </section>
-
-        {/* Daily Trends */}
-        <section className="glass-card rounded-xl p-lg flex flex-col gap-md">
-          <h2 className="text-[20px] leading-[28px] font-semibold text-on-surface flex items-center gap-2">
-            <span className="material-symbols-outlined text-secondary">bar_chart</span>
-            Daily Trends
-          </h2>
-          {!hasSpending ? (
-            <EmptyChart label="Spending this month will appear here." />
-          ) : (
-            <div className="h-48 mt-4">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={trends}
-                  margin={{ top: 5, right: 0, left: -20, bottom: 0 }}
-                >
-                  <CartesianGrid
-                    strokeDasharray="3 3"
-                    stroke="var(--color-outline-variant)"
-                    vertical={false}
-                  />
-                  <XAxis
-                    dataKey="day"
-                    stroke="var(--color-on-surface-variant)"
-                    fontSize={12}
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <YAxis
-                    stroke="var(--color-on-surface-variant)"
-                    fontSize={12}
-                    tickLine={false}
-                    axisLine={false}
-                    tickFormatter={(v: number) => `${Math.round(v / 1000)}k`}
-                  />
-                  <Tooltip
-                    cursor={{ fill: "var(--color-surface-container-high)" }}
-                    contentStyle={{
-                      backgroundColor: "var(--color-surface-container-high)",
-                      borderColor: "var(--color-outline-variant)",
-                      borderRadius: "8px",
-                    }}
-                    itemStyle={{ color: "var(--color-on-surface)" }}
-                    formatter={(value, name) => [
-                      `${formatAmount(Number(value))} ${state.currency}`,
-                      name === "spent" ? "Spent" : name,
-                    ]}
-                  />
-                  <Bar
-                    dataKey="spent"
-                    fill="var(--color-secondary)"
-                    radius={[4, 4, 0, 0]}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
             </div>
           )}
         </section>
       </div>
     </main>
-  );
-}
-
-function EmptyChart({
-  label,
-  actionHref,
-  actionLabel,
-}: {
-  label: string;
-  actionHref?: string;
-  actionLabel?: string;
-}) {
-  return (
-    <div className="flex flex-col items-center justify-center gap-3 py-10 text-center min-h-[160px]">
-      <span className="material-symbols-outlined text-[40px] text-on-surface-variant/40">
-        query_stats
-      </span>
-      <p className="font-body-sm text-body-sm text-on-surface-variant max-w-[220px]">
-        {label}
-      </p>
-      {actionHref && actionLabel && (
-        <Link
-          href={actionHref}
-          className="px-5 py-2.5 rounded-full bg-primary text-on-primary font-label-caps text-label-caps hover:brightness-110 transition-all"
-        >
-          {actionLabel}
-        </Link>
-      )}
-    </div>
   );
 }

@@ -1,8 +1,10 @@
 "use client";
 
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { useStore } from "@/lib/store";
-import { Category, DEFAULT_CATEGORIES } from "@/lib/types";
+import { Category } from "@/lib/types";
+import { useTranslation } from "@/lib/i18n/context";
 
 type ExpenseData = {
   Amount: number;
@@ -13,23 +15,110 @@ type ExpenseData = {
 
 type ProcessingStep = null | "transcribing" | "extracting";
 
+const categoryTranslations: Record<string, string> = {
+  Food: "أكل وشرب 🍔",
+  Transportation: "مواصلات وأوبر 🚗",
+  Lifestyle: "خروجات وحياة ☕",
+  "Not a necessity": "كماليات وفرفشة ✨",
+  Sadqa: "صدقة وخير 🤲",
+  "Not Settled": "معلقة ⏳",
+  Instalments: "أقساط 💳",
+  Bills: "فواتير واشتراكات 🧾",
+  "Gam'eya": "جمعيات 👥",
+  Pharmacy: "صيدلية وعلاج 💊",
+  Groceries: "سوبرماركت 🛒",
+};
+
+const getAudioMimeConfig = () => {
+  if (typeof window === "undefined" || typeof MediaRecorder === "undefined") {
+    return { mimeType: "audio/webm", ext: "webm" };
+  }
+  const candidates = [
+    { mimeType: "audio/webm;codecs=opus", ext: "webm" },
+    { mimeType: "audio/webm", ext: "webm" },
+    { mimeType: "audio/mp4", ext: "mp4" },
+    { mimeType: "audio/aac", ext: "aac" },
+    { mimeType: "audio/ogg;codecs=opus", ext: "ogg" },
+    { mimeType: "audio/wav", ext: "wav" },
+  ];
+  for (const c of candidates) {
+    try {
+      if (MediaRecorder.isTypeSupported(c.mimeType)) {
+        return c;
+      }
+    } catch {
+      // Continue next candidate
+    }
+  }
+  return { mimeType: "", ext: "webm" };
+};
+
 export default function AddExpensePage() {
-  const { state, addTransaction } = useStore();
+  const router = useRouter();
+  const { state, addTransaction, addBatchTransactions } = useStore();
+  const { t, language, setLanguage } = useTranslation();
+
   const [isRecording, setIsRecording] = useState(false);
   const [processingStep, setProcessingStep] = useState<ProcessingStep>(null);
   const [expenseData, setExpenseData] = useState<ExpenseData | null>(null);
+  const [batchItems, setBatchItems] = useState<ExpenseData[] | null>(null);
   const [mode, setMode] = useState<"voice" | "manual">("voice");
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  // Manual Form State
+  const [manualAmount, setManualAmount] = useState("");
+  const [manualDesc, setManualDesc] = useState("");
+  const [manualCat, setManualCat] = useState<Category>("Food");
+  const [manualDate, setManualDate] = useState(() => new Date().toISOString().split("T")[0]);
 
   const mediaRecorder = useRef<MediaRecorder | null>(null);
   const audioChunks = useRef<BlobPart[]>([]);
+  const activeExtRef = useRef<string>("webm");
+
+  // Rotating inspiration prompts
+  const samplePrompts = language === "ar-eg" ? [
+    { text: '"50 جنيه فطار في الشغل"', sub: "يصنفها تلقائياً في فئة الأكل والشرب 🍔" },
+    { text: '"120 جنيه سوبرماركت كارفور"', sub: "تُسجل في فئة البقالة مع التاج 🛒" },
+    { text: '"دفعت 80 جنيه بنزين للموتوسيكل"', sub: "تحول اللهجة العامية فوراً للمواصلات 🚗" },
+    { text: '"30 جنيه صدقة في الجامع"', sub: "تُضاف لمخصصات البركة والخير 🤲" },
+    { text: '"150 جنيه صيدلية علاج ومسكن"', sub: "تُصنف في فئة الصحة والصيدلية 💊" }
+  ] : [
+    { text: '"50 pounds for lunch today"', sub: "Categorizes automatically to Dining" },
+    { text: '"120 EGP grocery at Carrefour"', sub: "Categorizes to Supplies & tagged Carrefour" },
+    { text: '"دفعت 80 جنيه بنزين"', sub: "Auto-converts Arabic dialect to Transportation" },
+    { text: '"30 EGP Sadqa at the mosque"', sub: "Allocates to Faith & Goodwill reserve" },
+    { text: '"150 pounds pharmacy medicine"', sub: "Categorizes to Health & Family" }
+  ];
+
+  const [promptIdx, setPromptIdx] = useState(0);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setPromptIdx((prev) => (prev + 1) % samplePrompts.length);
+    }, 4200);
+    return () => clearInterval(timer);
+  }, [samplePrompts.length]);
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(null), 3000);
+  };
 
   const startRecording = async () => {
     setError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      mediaRecorder.current = new MediaRecorder(stream);
+      const config = getAudioMimeConfig();
+      activeExtRef.current = config.ext;
+      const options: MediaRecorderOptions = config.mimeType ? { mimeType: config.mimeType } : {};
+
+      try {
+        mediaRecorder.current = new MediaRecorder(stream, options);
+      } catch {
+        mediaRecorder.current = new MediaRecorder(stream);
+      }
+
       audioChunks.current = [];
 
       mediaRecorder.current.ondataavailable = (e) => {
@@ -39,15 +128,16 @@ export default function AddExpensePage() {
       };
 
       mediaRecorder.current.onstop = async () => {
-        const audioBlob = new Blob(audioChunks.current, { type: "audio/webm" });
-        await processAudio(audioBlob);
+        const actualType = mediaRecorder.current?.mimeType || config.mimeType || "audio/webm";
+        const audioBlob = new Blob(audioChunks.current, { type: actualType });
+        await processAudio(audioBlob, activeExtRef.current);
       };
 
       mediaRecorder.current.start();
       setIsRecording(true);
     } catch (err) {
       console.error("Error accessing microphone:", err);
-      setError("Could not access the microphone. Please check permissions.");
+      setError(language === "ar-eg" ? "تعذر الوصول للميكروفون. يرجى منح الإذن." : "Microphone access denied. Please grant permission.");
     }
   };
 
@@ -60,11 +150,12 @@ export default function AddExpensePage() {
     }
   };
 
-  const processAudio = async (blob: Blob) => {
+  const processAudio = async (blob: Blob, ext: string = "webm") => {
     setError(null);
     try {
       const formData = new FormData();
-      formData.append("file", blob, "recording.webm");
+      formData.append("file", blob, `recording.${ext}`);
+      formData.append("language", language === "ar-eg" ? "ar" : "en");
 
       setProcessingStep("transcribing");
       const transcribeRes = await fetch("/api/transcribe", {
@@ -77,429 +168,510 @@ export default function AddExpensePage() {
       }
 
       const text = transcribeData.text as string;
-      if (!text) {
-        throw new Error("No speech detected. Please try again.");
+      if (!text || text.trim().length === 0) {
+        throw new Error(language === "ar-eg" ? "لم نتمكن من سماع صوتك.. جرّب مرة ثانية!" : "Could not hear voice. Please try again!");
       }
 
       setProcessingStep("extracting");
       const extractRes = await fetch("/api/extract", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, currency: state.currency }),
+        body: JSON.stringify({
+          text,
+          currency: state.currency,
+          language: language === "ar-eg" ? "ar" : "en"
+        }),
       });
       const extractData = await extractRes.json();
       if (!extractRes.ok) {
         throw new Error(extractData.error ?? "Extraction failed");
       }
 
-      setExpenseData({
-        Amount: Number(extractData.Amount) || 0,
-        Description: extractData.Description || text,
-        Category: (state.categories.includes(extractData.Category)
-          ? extractData.Category
-          : "Not Settled") as Category,
-        Date: new Date().toISOString(),
-      });
+      const rawItems: Array<{ Amount?: number; Description?: string; Category?: string }> =
+        Array.isArray(extractData.Items) ? extractData.Items : [];
+
+      const parsedItems: ExpenseData[] = rawItems
+        .filter((it) => Number(it.Amount) > 0)
+        .map((it) => ({
+          Amount: Number(it.Amount),
+          Description: it.Description || text,
+          Category: (state.categories.includes(it.Category || "")
+            ? it.Category
+            : "Food") as Category,
+          Date: new Date().toISOString(),
+        }));
+
+      if (parsedItems.length > 1) {
+        setBatchItems(parsedItems);
+        setExpenseData(null);
+      } else if (parsedItems.length === 1) {
+        setExpenseData(parsedItems[0]);
+        setBatchItems(null);
+      } else {
+        setExpenseData({
+          Amount: Number(extractData.Amount) || 0,
+          Description: extractData.Description || text,
+          Category: (state.categories.includes(extractData.Category)
+            ? extractData.Category
+            : "Food") as Category,
+          Date: new Date().toISOString(),
+        });
+        setBatchItems(null);
+      }
+
       setProcessingStep(null);
+      showToast(language === "ar-eg" ? "تم استخراج المعاملة بنجاح ✨" : "Voice parsed successfully ✨");
     } catch (err) {
       console.error("processAudio error:", err);
       setError(
         err instanceof Error
           ? err.message
-          : "Something went wrong while processing your voice."
+          : language === "ar-eg"
+          ? "حدث خطأ في معالجة الصوت.. جرّب تاني!"
+          : "Error processing audio. Please try again!"
       );
       setProcessingStep(null);
     }
   };
 
-  const handleSave = async () => {
+  const quickLog = async (cat: Category, defaultDesc: string) => {
+    const amountStr = prompt(
+      language === "ar-eg"
+        ? `كم دفعت في ${categoryTranslations[cat] || cat}؟`
+        : `How much did you spend on ${cat}?`,
+      "50"
+    );
+    if (!amountStr) return;
+    const amt = parseFloat(amountStr);
+    if (isNaN(amt) || amt <= 0) return;
+
+    await addTransaction({
+      date: new Date().toISOString(),
+      amount: amt,
+      description: defaultDesc,
+      category: cat,
+    });
+    showToast(language === "ar-eg" ? `تم تسجيل ${amt} ${state.currency} في ${categoryTranslations[cat] || cat}` : `Logged ${amt} ${state.currency} to ${cat}`);
+  };
+
+  const handleSaveSingle = async () => {
     if (!expenseData) return;
     if (!Number.isFinite(expenseData.Amount) || expenseData.Amount <= 0) return;
-    if (!expenseData.Date || Number.isNaN(new Date(expenseData.Date).getTime())) return;
-    const result = await addTransaction({
+
+    await addTransaction({
       date: expenseData.Date,
       amount: expenseData.Amount,
-      description: expenseData.Description.trim() || "Untitled expense",
+      description: expenseData.Description.trim() || "Expense",
       category: expenseData.Category,
     });
-    if (result) {
-      setExpenseData(null);
-      setMode("voice");
-      setSaved(true);
-      setTimeout(() => setSaved(false), 1800);
+
+    setExpenseData(null);
+    showToast(language === "ar-eg" ? "تم حفظ المعاملة بنجاح ✅" : "Expense saved successfully ✅");
+    setTimeout(() => router.push("/"), 800);
+  };
+
+  const handleSaveBatch = async () => {
+    if (!batchItems || batchItems.length === 0) return;
+    await addBatchTransactions(
+      batchItems.map((b) => ({
+        date: b.Date,
+        amount: b.Amount,
+        description: b.Description.trim() || "Expense",
+        category: b.Category,
+      }))
+    );
+    setBatchItems(null);
+    showToast(language === "ar-eg" ? `تم حفظ ${batchItems.length} مصاريف بنجاح ✅` : `Saved ${batchItems.length} expenses ✅`);
+    setTimeout(() => router.push("/"), 800);
+  };
+
+  const handleManualSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = parseFloat(manualAmount);
+    if (isNaN(amt) || amt <= 0) {
+      setError(language === "ar-eg" ? "يرجى كتابة مبلغ صحيح" : "Please enter a valid amount");
+      return;
     }
+
+    await addTransaction({
+      date: new Date(manualDate).toISOString(),
+      amount: amt,
+      description: manualDesc.trim() || "Expense",
+      category: manualCat,
+    });
+
+    setManualAmount("");
+    setManualDesc("");
+    showToast(language === "ar-eg" ? "تم حفظ المعاملة يدوياً ✅" : "Expense saved manually ✅");
+    setTimeout(() => router.push("/"), 800);
   };
 
   return (
-    <main className="flex-1 flex flex-col items-center justify-center p-container-padding w-full relative pb-28 gap-12 z-10">
-      {!expenseData ? (
-        <>
-          {/* Status pill */}
-          <div className="min-h-[36px] flex items-center justify-center">
-            {saved ? (
-              <div className="bg-secondary/10 px-4 py-1.5 rounded-full inline-flex items-center gap-2 border border-secondary/20">
-                <span className="material-symbols-outlined text-[16px] text-secondary">
-                  check_circle
-                </span>
-                <span className="font-label-caps text-label-caps text-secondary">
-                  Saved!
-                </span>
-              </div>
-            ) : isRecording ? (
-              <div className="bg-secondary/10 px-4 py-1.5 rounded-full inline-flex items-center gap-2 border border-secondary/20">
-                <span className="w-2 h-2 rounded-full bg-secondary animate-pulse"></span>
-                <span className="font-label-caps text-label-caps text-secondary">
-                  Listening...
-                </span>
-              </div>
-            ) : processingStep === "transcribing" ? (
-              <div className="bg-primary/10 px-4 py-1.5 rounded-full inline-flex items-center gap-2 border border-primary/20">
-                <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"></span>
-                <span className="font-label-caps text-label-caps text-primary">
-                  Transcribing…
-                </span>
-              </div>
-            ) : processingStep === "extracting" ? (
-              <div className="bg-primary/10 px-4 py-1.5 rounded-full inline-flex items-center gap-2 border border-primary/20">
-                <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"></span>
-                <span className="font-label-caps text-label-caps text-primary">
-                  Extracting expense…
-                </span>
-              </div>
-            ) : error ? (
-              <div className="bg-error/10 px-4 py-1.5 rounded-full inline-flex items-center gap-2 border border-error/20 max-w-[300px]">
-                <span className="material-symbols-outlined text-[16px] text-error flex-shrink-0">
-                  error
-                </span>
-                <span className="font-label-caps text-label-caps text-error text-center">
-                  {error}
-                </span>
-              </div>
-            ) : (
-              <span className="text-transparent text-[12px] select-none">-</span>
-            )}
+    <main className="flex flex-col relative w-full pt-20 pb-32 bg-surface select-none">
+      <div className="flex flex-col w-full px-4 pb-8 overflow-hidden relative">
+        {/* Ambient Glows */}
+        <div className="absolute -top-10 left-1/2 -translate-x-1/2 w-72 h-72 rounded-full bg-primary-container/10 blur-[90px] pointer-events-none"></div>
+        <div className="absolute bottom-20 -right-16 w-60 h-60 rounded-full bg-secondary/10 blur-[80px] pointer-events-none"></div>
+
+        {/* Top Feature Ribbon */}
+        <div className="flex items-center justify-between mt-1 mb-4">
+          <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container-high text-on-surface border border-white/5">
+            <span className="w-2 h-2 rounded-full bg-primary-fixed animate-ping"></span>
+            <span className="font-label-sm text-label-sm tracking-wider uppercase text-primary font-semibold">
+              {processingStep === "transcribing"
+                ? (language === "ar-eg" ? "جاري تحويل الصوت..." : "Transcribing Voice...")
+                : processingStep === "extracting"
+                ? (language === "ar-eg" ? "جاري استخراج البيانات..." : "Extracting Entities...")
+                : (language === "ar-eg" ? "المستمع الذكي AI" : "AI Neural Listener")}
+            </span>
           </div>
-
-          {/* Instruction Text */}
-          <div className="text-center space-y-4 w-full flex flex-col items-center">
-            <p className="font-title-md text-title-md text-on-surface-variant max-w-[240px]">
-              Say something like<br />
-              <span className="text-on-surface font-body-lg text-body-lg mt-2 block opacity-80 italic">
-                &quot;50 pounds for lunch today&quot;
-              </span>
-            </p>
-          </div>
-
-          {/* Voice FAB (Microphone) */}
-          {mode === "voice" && (
-            <div className="relative flex items-center justify-center w-40 h-40">
-              {isRecording && (
-                <>
-                  <div
-                    className="absolute inset-0 rounded-full bg-secondary/20 animate-listening-ripple"
-                    style={{ animationDelay: "0s" }}
-                  ></div>
-                  <div
-                    className="absolute inset-0 rounded-full bg-secondary/10 animate-listening-ripple"
-                    style={{ animationDelay: "1s" }}
-                  ></div>
-                </>
-              )}
-
-              <button
-                onClick={isRecording ? stopRecording : startRecording}
-                disabled={processingStep !== null}
-                className={`relative z-10 w-24 h-24 rounded-full flex items-center justify-center transition-transform duration-200 hover:scale-95 ${
-                  isRecording
-                    ? "bg-secondary text-on-secondary shadow-[0px_10px_25px_-5px_rgba(79,219,200,0.4)] animate-listening-core"
-                    : "bg-surface-container-high text-primary border border-outline-variant shadow-lg"
-                } ${processingStep !== null ? "opacity-50 cursor-not-allowed" : ""}`}
-              >
-                <span
-                  className="material-symbols-outlined text-[40px]"
-                  style={{
-                    fontVariationSettings: isRecording ? "'FILL' 1" : "'FILL' 0",
-                  }}
-                >
-                  {processingStep !== null ? "hourglass_empty" : "mic"}
-                </span>
-              </button>
-            </div>
-          )}
-
-          {/* Manual Entry Form */}
-          {mode === "manual" && (
-            <div className="w-full max-w-[320px] bg-surface-container-high/90 backdrop-blur-xl border border-outline-variant/30 rounded-xl p-lg flex flex-col gap-lg shadow-[0px_10px_25px_-5px_rgba(0,0,0,0.5)] animate-in fade-in duration-300">
-              <ManualForm
-                currency={state.currency}
-                onCancel={() => setMode("voice")}
-                onSave={(data) => setExpenseData(data)}
-              />
-            </div>
-          )}
-
-          {/* Transcription Preview placeholder */}
-          {mode === "voice" && (
-            <div className="w-full max-w-[300px] bg-surface-container-high/60 backdrop-blur-md border border-outline-variant/20 rounded-xl p-5 flex items-center justify-center min-h-[80px] shadow-sm relative overflow-hidden">
-              <div className="absolute top-0 left-0 w-full h-[1px] bg-gradient-to-r from-transparent via-primary/30 to-transparent"></div>
-              {processingStep ? (
-                <div className="flex flex-col items-center gap-1">
-                  <span className="font-title-md text-title-md text-primary-fixed-dim opacity-70">
-                    {processingStep === "transcribing"
-                      ? "🎙 Converting speech…"
-                      : "🤖 Reading your expense…"}
-                  </span>
-                  {/* Step progress dots */}
-                  <div className="flex gap-1.5 mt-1">
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full transition-all ${
-                        processingStep === "transcribing"
-                          ? "bg-primary animate-pulse"
-                          : "bg-primary"
-                      }`}
-                    ></span>
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full transition-all ${
-                        processingStep === "extracting"
-                          ? "bg-primary animate-pulse"
-                          : "bg-outline-variant"
-                      }`}
-                    ></span>
-                  </div>
-                </div>
-              ) : isRecording ? (
-                <div className="flex items-center">
-                  <span
-                    className="font-title-md text-title-md text-primary-fixed-dim"
-                    dir="rtl"
-                  >
-                    ...
-                  </span>
-                  <span className="inline-block w-1 h-5 bg-secondary ml-2 animate-pulse"></span>
-                </div>
-              ) : (
-                <p className="font-title-md text-title-md text-on-surface-variant/50 text-center">
-                  Tap to speak
-                </p>
-              )}
-            </div>
-          )}
-
-          <div className="flex-1"></div>
 
           <button
-            onClick={() => setMode(mode === "voice" ? "manual" : "voice")}
-            className="flex items-center gap-2 px-6 py-3 rounded-full bg-surface-container border border-outline-variant/50 text-on-surface-variant hover:text-on-surface hover:bg-surface-variant transition-colors font-label-caps text-label-caps"
+            onClick={() => setLanguage(language === "ar-eg" ? "en" : "ar-eg")}
+            className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container-low text-on-surface-variant hover:text-on-surface border border-white/5 transition-colors"
           >
-            <span className="material-symbols-outlined text-[18px]">
-              {mode === "voice" ? "keyboard" : "mic"}
+            <span className="material-symbols-outlined text-[15px] text-secondary">translate</span>
+            <span className="font-label-sm text-label-sm font-semibold">
+              {language === "ar-eg" ? "مصري 🇪🇬" : "EN 🇬🇧"}
             </span>
-            {mode === "voice" ? "Switch to Manual Entry" : "Switch to Voice Entry"}
           </button>
-        </>
-      ) : (
-        <div className="w-full max-w-[320px] bg-surface-container-high/90 backdrop-blur-xl border border-outline-variant/30 rounded-xl p-lg flex flex-col gap-lg shadow-[0px_10px_25px_-5px_rgba(0,0,0,0.5)] z-20 animate-in fade-in slide-in-from-bottom-4 duration-500">
-          <h3 className="font-title-md text-title-md text-on-surface border-b border-outline-variant/50 pb-2">
-            Review Expense
-          </h3>
+        </div>
 
-          <div className="flex flex-col gap-4">
-            <div>
-              <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                AMOUNT ({state.currency})
-              </label>
+        {/* Voice Pacing Radar & Prompt Carousel */}
+        <div className="flex flex-col items-center text-center mt-1 mb-6">
+          <span className="font-label-md text-label-md text-on-surface-variant uppercase tracking-widest mb-1.5">
+            {language === "ar-eg" ? "رادار التسجيل الصوتي" : "Voice Pacing Radar"}
+          </span>
+          <h2 className="font-headline-sm text-headline-sm text-on-surface font-semibold">
+            {language === "ar-eg" ? "قل مثلاً:" : "Say something like..."}
+          </h2>
+
+          <div className="mt-3 px-5 py-3 rounded-2xl bg-surface-container-low/90 backdrop-blur-md shadow-lg max-w-sm w-full border border-white/5 transition-all duration-500">
+            <p className="font-title-md text-title-md text-primary font-medium tracking-tight italic">
+              {samplePrompts[promptIdx].text}
+            </p>
+            <span className="font-body-sm text-body-sm text-on-surface-variant block mt-1">
+              {samplePrompts[promptIdx].sub}
+            </span>
+          </div>
+        </div>
+
+        {/* Radial Voice Trigger Interface */}
+        <div className="relative flex flex-col items-center justify-center my-4 py-6">
+          {/* Outer Pulsing Rings */}
+          <div className={`absolute w-64 h-64 rounded-full bg-primary-container/5 ${isRecording ? "animate-pulse scale-110" : ""}`}></div>
+          <div className={`absolute w-52 h-52 rounded-full bg-primary-container/10 ${isRecording ? "animate-ping" : ""}`} style={{ animationDuration: "2.5s" }}></div>
+          <div className="absolute w-40 h-40 rounded-full bg-surface-container-high shadow-2xl border border-white/5"></div>
+
+          {/* Central Button */}
+          <button
+            onClick={isRecording ? stopRecording : startRecording}
+            disabled={processingStep !== null}
+            aria-label={isRecording ? "Stop Recording" : "Start Voice Recording"}
+            className={`relative z-10 w-28 h-28 rounded-full bg-gradient-to-tr from-primary-fixed-dim via-primary-container to-primary flex items-center justify-center shadow-[0_0_36px_rgba(0,245,160,0.45)] hover:scale-105 active:scale-95 transition-all duration-200 ${
+              isRecording ? "scale-105 ring-4 ring-primary-container/50" : ""
+            }`}
+          >
+            <div className="w-24 h-24 rounded-full bg-surface flex flex-col items-center justify-center gap-1.5 overflow-hidden relative">
+              {/* Waveform Dock */}
+              <div className="flex items-center gap-1 h-6">
+                <span className={`w-1 rounded-full bg-primary-container transition-all duration-150 ${isRecording ? "wave-bar-animated" : "h-3"}`}></span>
+                <span className={`w-1 rounded-full bg-primary-container transition-all duration-150 ${isRecording ? "wave-bar-animated" : "h-5"}`}></span>
+                <span className={`w-1 rounded-full bg-primary transition-all duration-150 ${isRecording ? "wave-bar-animated" : "h-6"}`}></span>
+                <span className={`w-1 rounded-full bg-primary-container transition-all duration-150 ${isRecording ? "wave-bar-animated" : "h-4"}`}></span>
+                <span className={`w-1 rounded-full bg-primary-container transition-all duration-150 ${isRecording ? "wave-bar-animated" : "h-2"}`}></span>
+              </div>
+              <span className="material-symbols-outlined text-[28px] text-primary" style={{ fontVariationSettings: "'FILL' 1" }}>
+                {isRecording ? "stop" : "mic"}
+              </span>
+            </div>
+          </button>
+        </div>
+
+        {/* Status Pill */}
+        <div className="flex flex-col items-center px-4 mb-6">
+          <div className="flex items-center gap-2 px-4 py-2 rounded-full bg-surface-container text-on-surface shadow-inner border border-white/5">
+            <span className="material-symbols-outlined text-[18px] text-primary">
+              {isRecording ? "radio_button_checked" : "graphic_eq"}
+            </span>
+            <span className="font-body-md text-body-md text-on-surface tracking-wide">
+              {isRecording
+                ? (language === "ar-eg" ? "استمع الآن.. اضغط للإيقاف" : "Listening now... Tap to stop")
+                : processingStep
+                ? (language === "ar-eg" ? "جاري المعالجة بالذكاء الاصطناعي..." : "Processing audio with AI...")
+                : (language === "ar-eg" ? "اضغط وتحدث بالعربية أو الإنجليزية" : "Tap & speak in English or Arabic (عامية)")}
+            </span>
+          </div>
+          <p className="font-body-sm text-body-sm text-on-surface-variant mt-2 text-center">
+            {language === "ar-eg" ? 'يفهم المقادير العامية بدقة مثل: "ميتين جنيه سوبرماركت"' : 'Understands colloquial amounts, e.g. "ميتين جنيه سوبرماركت"'}
+          </p>
+          {error && (
+            <p className="font-body-sm text-body-sm text-error mt-2 text-center bg-error-container/20 px-3 py-1 rounded-full">
+              {error}
+            </p>
+          )}
+        </div>
+
+        {/* Single Expense Extraction Confirmation Card */}
+        {expenseData && (
+          <div className="mb-6 p-4 rounded-2xl bg-surface-container-high border border-primary/30 shadow-xl animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex items-center justify-between mb-3">
+              <span className="font-label-md text-label-md text-primary font-semibold uppercase">
+                {language === "ar-eg" ? "تم التعرف على المصروف" : "Extracted Expense"}
+              </span>
+              <button onClick={() => setExpenseData(null)} className="text-on-surface-variant hover:text-on-surface">
+                <span className="material-symbols-outlined text-[18px]">close</span>
+              </button>
+            </div>
+            <div className="flex items-baseline justify-between mb-3">
               <input
                 type="number"
-                min={0}
-                value={expenseData.Amount || ""}
-                onChange={(e) =>
-                  setExpenseData({ ...expenseData, Amount: Number(e.target.value) })
-                }
-                className="w-full bg-surface border border-outline-variant rounded-lg px-4 py-3 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                value={expenseData.Amount}
+                onChange={(e) => setExpenseData({ ...expenseData, Amount: parseFloat(e.target.value) || 0 })}
+                className="bg-transparent font-display-hero-mobile text-display-hero-mobile font-bold text-primary-container focus:outline-none w-36"
               />
+              <span className="font-title-md text-title-md text-primary">{state.currency}</span>
             </div>
-
-            <div>
-              <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                DESCRIPTION
-              </label>
+            <div className="flex flex-col gap-2 mb-4">
               <input
                 type="text"
                 value={expenseData.Description}
-                onChange={(e) =>
-                  setExpenseData({ ...expenseData, Description: e.target.value })
-                }
-                className="w-full bg-surface border border-outline-variant rounded-lg px-4 py-3 font-body-sm text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                onChange={(e) => setExpenseData({ ...expenseData, Description: e.target.value })}
+                className="bg-surface-container-low px-3 py-2 rounded-xl text-on-surface font-body-md border border-white/5 focus:outline-none focus:ring-1 focus:ring-primary-container"
+                placeholder="Description"
               />
-            </div>
-
-            <div>
-              <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                CATEGORY
-              </label>
-<select
+              <select
                 value={expenseData.Category}
-                onChange={(e) =>
-                  setExpenseData({
-                    ...expenseData,
-                    Category: e.target.value as Category,
-                  })
-                }
-                className="w-full bg-surface border border-outline-variant rounded-lg px-4 py-3 font-body-sm text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all appearance-none"
+                onChange={(e) => setExpenseData({ ...expenseData, Category: e.target.value as Category })}
+                className="bg-surface-container-low px-3 py-2 rounded-xl text-on-surface font-body-md border border-white/5 focus:outline-none"
               >
-                {(state.categories.length > 0
-                  ? state.categories
-                  : DEFAULT_CATEGORIES
-                ).map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
+                {state.categories.map((c) => (
+                  <option key={c} value={c} className="bg-surface text-on-surface">
+                    {categoryTranslations[c] || c}
                   </option>
                 ))}
               </select>
             </div>
+            <button
+              onClick={handleSaveSingle}
+              className="w-full py-3 rounded-xl bg-primary-container text-on-primary-container font-headline-sm text-headline-sm font-semibold flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(0,245,160,0.35)] active:scale-95 transition-all"
+            >
+              <span className="material-symbols-outlined text-[20px]">check</span>
+              <span>{language === "ar-eg" ? "تأكيد وحفظ" : "Confirm & Save"}</span>
+            </button>
+          </div>
+        )}
 
-            <div>
-              <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                DATE
-              </label>
-              <input
-                type="date"
-                value={expenseData.Date?.includes("T") ? expenseData.Date.split('T')[0] : ""}
-                onChange={(e) => {
-                  if (!e.target.value) return;
-                  const d = new Date(e.target.value + "T12:00:00");
-                  if (Number.isNaN(d.getTime())) return;
-                  setExpenseData({ ...expenseData, Date: d.toISOString() });
-                }}
-                className="w-full bg-surface border border-outline-variant rounded-lg px-4 py-3 font-body-sm text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-              />
+        {/* Batch Multi-Expense Extraction Cards */}
+        {batchItems && batchItems.length > 0 && (
+          <div className="mb-6 p-4 rounded-2xl bg-surface-container-high border border-primary/30 shadow-xl flex flex-col gap-3 animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex items-center justify-between">
+              <span className="font-label-md text-label-md text-primary font-semibold uppercase">
+                {language === "ar-eg" ? `تم تقسيم ${batchItems.length} مصاريف منفصلة` : `Extracted ${batchItems.length} distinct expenses`}
+              </span>
+              <button onClick={() => setBatchItems(null)} className="text-on-surface-variant hover:text-on-surface">
+                <span className="material-symbols-outlined text-[18px]">close</span>
+              </button>
             </div>
+            <div className="flex flex-col gap-2 max-h-60 overflow-y-auto no-scrollbar">
+              {batchItems.map((item, idx) => (
+                <div key={idx} className="p-3 rounded-xl bg-surface-container-low border border-white/5 flex items-center justify-between">
+                  <div>
+                    <p className="font-tabular-item text-tabular-item text-on-surface font-semibold">{item.Description}</p>
+                    <span className="font-label-sm text-label-sm text-primary">{categoryTranslations[item.Category] || item.Category}</span>
+                  </div>
+                  <span className="font-tabular-item text-tabular-item text-error font-bold">
+                    -{item.Amount} {state.currency}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <button
+              onClick={handleSaveBatch}
+              className="w-full py-3 rounded-xl bg-primary-container text-on-primary-container font-headline-sm text-headline-sm font-semibold flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(0,245,160,0.35)] active:scale-95 transition-all"
+            >
+              <span className="material-symbols-outlined text-[20px]">done_all</span>
+              <span>{language === "ar-eg" ? `حفظ كل الـ ${batchItems.length} مصاريف` : `Save All ${batchItems.length} Expenses`}</span>
+            </button>
+          </div>
+        )}
+
+        {/* Instant 1-Tap Logging */}
+        <div className="flex flex-col gap-2 mt-2">
+          <div className="flex items-center justify-between px-1">
+            <span className="font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant font-semibold">
+              {language === "ar-eg" ? "تسجيل سريع بضغطة واحدة" : "Instant 1-Tap Logging"}
+            </span>
+            <span className="font-label-sm text-label-sm text-primary">
+              {language === "ar-eg" ? "الأكثر تكراراً" : "Frequent"}
+            </span>
           </div>
 
-          <div className="flex gap-4 mt-4">
+          <div className="grid grid-cols-5 gap-2">
             <button
-              onClick={() => setExpenseData(null)}
-              className="flex-1 py-3 rounded-xl border border-outline-variant text-on-surface-variant font-medium hover:bg-surface-variant/30 transition-colors font-label-caps text-label-caps"
+              onClick={() => quickLog("Food", language === "ar-eg" ? "طعام وغداء" : "Dining")}
+              className="flex flex-col items-center gap-1.5 p-2.5 rounded-2xl bg-surface-container-low hover:bg-surface-container-high transition-colors active:scale-95 border border-white/5"
             >
-              Cancel
+              <div className="w-10 h-10 rounded-xl bg-surface-container flex items-center justify-center text-primary">
+                <span className="material-symbols-outlined text-[20px]">restaurant</span>
+              </div>
+              <span className="font-label-sm text-label-sm text-on-surface font-medium truncate w-full text-center">
+                {language === "ar-eg" ? "طعام" : "Food"}
+              </span>
             </button>
+
             <button
-              onClick={handleSave}
-              className="flex-1 py-3 rounded-xl bg-primary text-on-primary font-bold shadow-[0px_10px_25px_-5px_rgba(192,193,255,0.5)] hover:brightness-110 transition-all font-label-caps text-label-caps"
+              onClick={() => quickLog("Transportation", language === "ar-eg" ? "مواصلات وأوبر" : "Transit")}
+              className="flex flex-col items-center gap-1.5 p-2.5 rounded-2xl bg-surface-container-low hover:bg-surface-container-high transition-colors active:scale-95 border border-white/5"
             >
-              Save
+              <div className="w-10 h-10 rounded-xl bg-surface-container flex items-center justify-center text-primary">
+                <span className="material-symbols-outlined text-[20px]">directions_car</span>
+              </div>
+              <span className="font-label-sm text-label-sm text-on-surface font-medium truncate w-full text-center">
+                {language === "ar-eg" ? "مواصلات" : "Transit"}
+              </span>
+            </button>
+
+            <button
+              onClick={() => quickLog("Food", language === "ar-eg" ? "سوبرماركت ومستلزمات" : "Grocery")}
+              className="flex flex-col items-center gap-1.5 p-2.5 rounded-2xl bg-surface-container-low hover:bg-surface-container-high transition-colors active:scale-95 border border-white/5"
+            >
+              <div className="w-10 h-10 rounded-xl bg-surface-container flex items-center justify-center text-primary">
+                <span className="material-symbols-outlined text-[20px]">shopping_cart</span>
+              </div>
+              <span className="font-label-sm text-label-sm text-on-surface font-medium truncate w-full text-center">
+                {language === "ar-eg" ? "بقالة" : "Grocery"}
+              </span>
+            </button>
+
+            <button
+              onClick={() => quickLog("Lifestyle", language === "ar-eg" ? "صيدلية وعلاج" : "Pharmacy")}
+              className="flex flex-col items-center gap-1.5 p-2.5 rounded-2xl bg-surface-container-low hover:bg-surface-container-high transition-colors active:scale-95 border border-white/5"
+            >
+              <div className="w-10 h-10 rounded-xl bg-surface-container flex items-center justify-center text-tertiary-fixed-dim">
+                <span className="material-symbols-outlined text-[20px]">medication</span>
+              </div>
+              <span className="font-label-sm text-label-sm text-on-surface font-medium truncate w-full text-center">
+                {language === "ar-eg" ? "صيدلية" : "Pharma"}
+              </span>
+            </button>
+
+            <button
+              onClick={() => quickLog("Sadqa", language === "ar-eg" ? "صدقة جارية وخير" : "Sadqa & Charity")}
+              className="flex flex-col items-center gap-1.5 p-2.5 rounded-2xl bg-surface-container-low hover:bg-surface-container-high transition-colors active:scale-95 border border-white/5"
+            >
+              <div className="w-10 h-10 rounded-xl bg-secondary/15 flex items-center justify-center text-secondary">
+                <span className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>
+                  volunteer_activism
+                </span>
+              </div>
+              <span className="font-label-sm text-label-sm text-secondary font-medium truncate w-full text-center">
+                {language === "ar-eg" ? "صدقة" : "Sadqa"}
+              </span>
             </button>
           </div>
         </div>
-      )}
+
+        {/* Switch to Manual Entry Drawer / Toggle */}
+        <div className="mt-6 flex flex-col items-center">
+          <button
+            onClick={() => setMode(mode === "voice" ? "manual" : "voice")}
+            className="w-full flex items-center justify-center gap-2 py-3.5 px-6 rounded-full bg-surface-container text-on-surface hover:bg-surface-container-high active:scale-98 transition-all border border-white/5"
+          >
+            <span className="material-symbols-outlined text-[20px] text-on-surface-variant">
+              {mode === "manual" ? "mic" : "keyboard"}
+            </span>
+            <span className="font-body-md text-body-md font-medium tracking-wide">
+              {mode === "manual"
+                ? (language === "ar-eg" ? "العودة للتسجيل الصوتي" : "Switch to Voice Entry")
+                : (language === "ar-eg" ? "التبديل للإدخال اليدوي" : "Switch to Manual Entry")}
+            </span>
+          </button>
+        </div>
+
+        {/* Manual Entry Form */}
+        {mode === "manual" && (
+          <form onSubmit={handleManualSubmit} className="mt-4 p-5 rounded-2xl bg-surface-container-low border border-white/5 shadow-xl flex flex-col gap-3 animate-in fade-in duration-200">
+            <div>
+              <label className="font-label-sm text-label-sm text-on-surface-variant uppercase font-semibold">
+                {language === "ar-eg" ? "المبلغ" : "Amount"}
+              </label>
+              <div className="flex items-center gap-2 mt-1 bg-surface-container px-3 py-2 rounded-xl border border-white/5">
+                <input
+                  type="number"
+                  step="any"
+                  value={manualAmount}
+                  onChange={(e) => setManualAmount(e.target.value)}
+                  placeholder="0.00"
+                  className="bg-transparent font-headline-sm text-headline-sm text-on-surface font-bold focus:outline-none w-full"
+                  required
+                />
+                <span className="font-label-md text-label-md text-primary font-semibold">{state.currency}</span>
+              </div>
+            </div>
+
+            <div>
+              <label className="font-label-sm text-label-sm text-on-surface-variant uppercase font-semibold">
+                {language === "ar-eg" ? "الوصف" : "Description"}
+              </label>
+              <input
+                type="text"
+                value={manualDesc}
+                onChange={(e) => setManualDesc(e.target.value)}
+                placeholder={language === "ar-eg" ? "مثال: فطار، أوبر، مشتريات..." : "e.g. Lunch, Uber, Supplies..."}
+                className="mt-1 bg-surface-container px-3 py-2.5 rounded-xl text-on-surface font-body-md border border-white/5 focus:outline-none w-full"
+                required
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="font-label-sm text-label-sm text-on-surface-variant uppercase font-semibold">
+                  {language === "ar-eg" ? "الفئة" : "Category"}
+                </label>
+                <select
+                  value={manualCat}
+                  onChange={(e) => setManualCat(e.target.value as Category)}
+                  className="mt-1 bg-surface-container px-3 py-2.5 rounded-xl text-on-surface font-body-md border border-white/5 focus:outline-none w-full"
+                >
+                  {state.categories.map((c) => (
+                    <option key={c} value={c} className="bg-surface text-on-surface">
+                      {categoryTranslations[c] || c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="font-label-sm text-label-sm text-on-surface-variant uppercase font-semibold">
+                  {language === "ar-eg" ? "التاريخ" : "Date"}
+                </label>
+                <input
+                  type="date"
+                  value={manualDate}
+                  onChange={(e) => setManualDate(e.target.value)}
+                  className="mt-1 bg-surface-container px-3 py-2 rounded-xl text-on-surface font-body-md border border-white/5 focus:outline-none w-full"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="mt-2 py-3 rounded-xl bg-primary-container text-on-primary-container font-headline-sm text-headline-sm font-semibold shadow-[0_0_20px_rgba(0,245,160,0.35)] active:scale-95 transition-all"
+            >
+              {language === "ar-eg" ? "حفظ المصروف" : "Save Expense"}
+            </button>
+          </form>
+        )}
+
+        {/* Global Toast Notification */}
+        {toastMsg && (
+          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 px-5 py-2.5 rounded-full bg-primary-container text-on-primary-container font-body-sm text-body-sm font-semibold shadow-2xl flex items-center gap-2 z-50 animate-in fade-in slide-in-from-bottom-3 duration-200">
+            <span className="material-symbols-outlined text-[18px]">check_circle</span>
+            <span>{toastMsg}</span>
+          </div>
+        )}
+      </div>
     </main>
-  );
-}
-
-function ManualForm({
-  currency,
-  onCancel,
-  onSave,
-}: {
-  currency: string;
-  onCancel: () => void;
-  onSave: (data: ExpenseData) => void;
-}) {
-  const { state } = useStore();
-  const [amount, setAmount] = useState("");
-  const [description, setDescription] = useState("");
-  const [category, setCategory] = useState<Category>(
-    (state.categories.length > 0 ? state.categories[0] : DEFAULT_CATEGORIES[0]) as Category
-  );
-  const [date, setDate] = useState(() => new Date().toISOString());
-
-  const submit = () => {
-    const value = Number(amount);
-    if (!value || value <= 0) return;
-    onSave({
-      Amount: value,
-      Description: description.trim() || "Manual entry",
-      Category: category,
-      Date: date,
-    });
-  };
-
-  return (
-    <div className="flex flex-col gap-4">
-      <h3 className="font-title-md text-title-md text-on-surface border-b border-outline-variant/50 pb-2">
-        Manual Entry
-      </h3>
-
-      <div>
-        <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-          AMOUNT ({currency})
-        </label>
-        <input
-          type="number"
-          min={0}
-          autoFocus
-          value={amount}
-          onChange={(e) => setAmount(e.target.value)}
-          className="w-full bg-surface border border-outline-variant rounded-lg px-4 py-3 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-        />
-      </div>
-
-      <div>
-        <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-          DESCRIPTION
-        </label>
-        <input
-          type="text"
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          placeholder="e.g. Uber to khotowah"
-          className="w-full bg-surface border border-outline-variant rounded-lg px-4 py-3 font-body-sm text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-        />
-      </div>
-
-      <div>
-        <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-          CATEGORY
-        </label>
-        <select
-          value={category}
-          onChange={(e) => setCategory(e.target.value as Category)}
-          className="w-full bg-surface border border-outline-variant rounded-lg px-4 py-3 font-body-sm text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all appearance-none"
-        >
-          {(state.categories.length > 0 ? state.categories : DEFAULT_CATEGORIES).map((cat) => (
-            <option key={cat} value={cat}>
-              {cat}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div>
-        <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-          DATE
-        </label>
-        <input
-          type="date"
-          value={date.split('T')[0]}
-          onChange={(e) => setDate(new Date(e.target.value).toISOString())}
-          className="w-full bg-surface border border-outline-variant rounded-lg px-4 py-3 font-body-sm text-body-sm text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-        />
-      </div>
-
-      <div className="flex gap-4 mt-2">
-        <button
-          onClick={onCancel}
-          className="flex-1 py-3 rounded-xl border border-outline-variant text-on-surface-variant font-medium hover:bg-surface-variant/30 transition-colors font-label-caps text-label-caps"
-        >
-          Cancel
-        </button>
-        <button
-          onClick={submit}
-          className="flex-1 py-3 rounded-xl bg-primary text-on-primary font-bold shadow-[0px_10px_25px_-5px_rgba(192,193,255,0.5)] hover:brightness-110 transition-all font-label-caps text-label-caps"
-        >
-          Add Expense
-        </button>
-      </div>
-    </div>
   );
 }

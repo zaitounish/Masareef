@@ -78,8 +78,23 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: `File too large. Maximum size is ${MAX_FILE_SIZE / (1024 * 1024)}MB` }, { status: 400 });
     }
 
-    if (file.type && !ALLOWED_MIME_TYPES.includes(file.type)) {
-      return NextResponse.json({ error: `Unsupported audio format. Allowed: ${ALLOWED_MIME_TYPES.join(", ")}` }, { status: 400 });
+    const rawMime = (file.type || "").toLowerCase().trim();
+    const baseMime = rawMime.split(";")[0].trim();
+
+    // Determine correct filename extension for Whisper API
+    let filename = "audio.webm";
+    if (baseMime === "audio/mp4" || baseMime === "video/mp4" || baseMime === "audio/x-m4a" || baseMime === "audio/aac") {
+      filename = "audio.mp4";
+    } else if (baseMime === "audio/wav") {
+      filename = "audio.wav";
+    } else if (baseMime === "audio/ogg") {
+      filename = "audio.ogg";
+    } else if (baseMime === "audio/mpeg") {
+      filename = "audio.mp3";
+    }
+
+    if (baseMime && !ALLOWED_MIME_TYPES.includes(baseMime)) {
+      return NextResponse.json({ error: `Unsupported audio format (${baseMime}). Allowed: ${ALLOWED_MIME_TYPES.join(", ")}` }, { status: 400 });
     }
 
     const { userId, groqKey, geminiKey } = await resolveUserKeys();
@@ -96,7 +111,7 @@ export async function POST(req: Request) {
     let result: TranscribeResult;
     if (groqKey) {
       const body = new FormData();
-      body.append("file", file, "audio.webm");
+      body.append("file", file, filename);
       const langRaw = formData.get("language");
       const lang = typeof langRaw === "string" ? langRaw : "auto";
       if (lang && lang !== "auto" && ALLOWED_LANGUAGES.includes(lang)) body.append("language", lang);

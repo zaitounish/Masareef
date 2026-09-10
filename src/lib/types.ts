@@ -16,7 +16,11 @@ export const CATEGORY_COLORS: Record<Category, string> = {
   "Not a necessity": "#ffb4ab",
   Sadqa: "#fbbf24",
   "Not Settled": "#908fa0",
+  Instalments: "#38bdf8",
+  Bills: "#f472b6",
+  "Gam'eya": "#a78bfa",
 };
+
 
 export interface Transaction {
   id: string;
@@ -35,6 +39,47 @@ export interface SavingsGoal {
   targetDate?: string;
 }
 
+export interface Installment {
+  id: string;
+  name: string;
+  totalAmount: number;
+  monthlyAmount: number;
+  totalMonths: number;
+  paidMonths: number;
+  dueDay: number;
+  provider?: string | null;
+  category: string;
+  status: "active" | "completed" | "paused";
+  notes?: string | null;
+  startDate: string;
+  lastPaidDate?: string | null;
+}
+
+export interface RecurringExpense {
+  id: string;
+  name: string;
+  amount: number;
+  billingCycle: "monthly" | "yearly" | "weekly";
+  dueDay: number;
+  category: string;
+  isActive: boolean;
+  notes?: string | null;
+  lastPaidDate?: string | null;
+}
+
+export interface Gameya {
+  id: string;
+  name: string;
+  monthlyShare: number;
+  totalMonths: number;
+  paidMonths: number;
+  payoutMonth: number;
+  payoutAmount: number;
+  isReceived: boolean;
+  startDate: string;
+  lastPaidDate?: string | null;
+}
+
 export interface MonthlySettings {
   income: number;
   budget: number;
@@ -44,14 +89,19 @@ export interface MonthlySettings {
 export interface AppState {
   transactions: Transaction[];
   goals: SavingsGoal[];
+  installments: Installment[];
+  recurringExpenses: RecurringExpense[];
+  gameyas: Gameya[];
   monthlySettings: Record<string, MonthlySettings>;
   cycles: BudgetCycle[];
   preferredMode: CycleMode;
   groqKey: string;
   geminiKey: string;
   currency: string;
+  language: string;
   categories: Category[];
 }
+
 
 export function monthKey(date: Date | string): string {
   const d = typeof date === "string" ? new Date(date) : date;

@@ -2,7 +2,7 @@ import "./skeleton.css"
 
 export default function DashboardLoading() {
   return (
-    <main className="flex-1 w-full flex flex-col gap-xl px-container-padding py-6 pb-28 animate-pulse">
+    <main className="flex-1 w-full max-w-2xl mx-auto flex flex-col gap-4 px-4 pt-20 pb-32 animate-pulse">
       {/* Month selector skeleton */}
       <div className="flex items-center justify-between">
         <div className="flex flex-col gap-1">

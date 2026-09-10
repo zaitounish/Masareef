@@ -28,9 +28,14 @@ model User {
   budgetCycles    BudgetCycle[]
   goals           Goal[]
   categories      Category[]
+  installments    Installment[]
+  recurringExpenses RecurringExpense[]
+  gameyas         Gameya[]
   groqKey         String?
   geminiKey       String?
   currency        String            @default("EGP")
+  language        String            @default("ar-eg")
+  theme           String            @default("dark")
 }
 
 model Account {
@@ -152,3 +157,68 @@ model Goal {
 
   @@index([userId])
 }
+
+model Installment {
+  id            String    @id @default(cuid())
+  userId        String
+  name          String
+  totalAmount   Float
+  monthlyAmount Float
+  totalMonths   Int
+  paidMonths    Int       @default(0)
+  dueDay        Int       @default(1)
+  provider      String?   // "ValU" | "Aman" | "Sympl" | "Bank" | "Private"
+  category      String    @default("Instalments")
+  status        String    @default("active") // "active" | "completed" | "paused"
+  notes         String?
+  startDate     DateTime  @default(now())
+  lastPaidDate  DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([userId, status])
+}
+
+model RecurringExpense {
+  id           String    @id @default(cuid())
+  userId       String
+  name         String
+  amount       Float
+  billingCycle String    @default("monthly") // "monthly" | "yearly" | "weekly"
+  dueDay       Int       @default(1)
+  category     String    @default("Bills")
+  isActive     Boolean   @default(true)
+  notes        String?
+  lastPaidDate DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([userId, isActive])
+}
+
+model Gameya {
+  id           String    @id @default(cuid())
+  userId       String
+  name         String
+  monthlyShare Float
+  totalMonths  Int
+  paidMonths   Int       @default(0)
+  payoutMonth  Int
+  payoutAmount Float
+  isReceived   Boolean   @default(false)
+  startDate    DateTime  @default(now())
+  lastPaidDate DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+

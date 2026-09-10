@@ -40,8 +40,8 @@ const runtimeCaching: RuntimeCaching[] = [
             const client = await self.clients.matchAll({ includeUncontrolled: true });
             client.forEach((c) => c.postMessage({ type: "SYNC_FAILED", url: request.url }));
           },
-        ],
-      },
+        },
+      ],
     },
   },
 ];

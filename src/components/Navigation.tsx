@@ -1,148 +1,292 @@
 "use client";
 
+import React, { useState, useRef, useEffect } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useSession, signIn } from "next-auth/react";
 import { useTheme } from "@/lib/theme";
-import { useState } from "react";
+import { useTranslation } from "@/lib/i18n/context";
+import { useCycles, useActiveCycle, useStore } from "@/lib/store";
+import { monthLabel, BudgetCycle, formatDate } from "@/lib/types";
 import { ProfileModal } from "./ProfileModal";
 
 export function Navigation() {
   const pathname = usePathname();
+  const router = useRouter();
   const { theme, toggleTheme } = useTheme();
+  const { language, setLanguage, t } = useTranslation();
   const { data: session, status } = useSession();
   const [showProfile, setShowProfile] = useState(false);
+  const [showCycleMenu, setShowCycleMenu] = useState(false);
 
-  const navItems = [
-    { href: "/", label: "Dashboard", icon: "dashboard" },
-    { href: "/add", label: "Add", icon: "mic_none" },
-    { href: "/history", label: "History", icon: "history" },
-    { href: "/settings", label: "Settings", icon: "settings" },
-  ];
+  const cycles = useCycles();
+  const activeCycle = useActiveCycle();
+  const { setActiveCycle } = useStore();
+  const cycleMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (cycleMenuRef.current && !cycleMenuRef.current.contains(event.target as Node)) {
+        setShowCycleMenu(false);
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  const activeLabel = activeCycle?.mode === "monthly" && activeCycle.month
+    ? monthLabel(activeCycle.month)
+    : activeCycle?.mode === "custom"
+    ? `${formatDate(activeCycle.startDate!)} – ${activeCycle.endDate ? formatDate(activeCycle.endDate) : "Ongoing"}`
+    : "September 2026";
+
+  const isAddPage = pathname === "/add";
 
   return (
     <>
-      {/* Mobile-Style TopAppBar */}
-      <header className="flex justify-between items-center px-container-padding h-16 w-full bg-surface/60 dark:bg-surface/60 backdrop-blur-xl top-0 sticky z-50">
-        <div className="flex items-center gap-2">
-          {status === "authenticated" ? (
-            <button
-              onClick={() => setShowProfile(true)}
-              className="w-8 h-8 rounded-full overflow-hidden border border-outline-variant/30 bg-surface-variant flex-shrink-0 flex items-center justify-center hover:opacity-80 transition-opacity"
-              title="Profile"
-            >
-              {session.user?.image ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={session.user.image} alt="avatar" className="w-full h-full object-cover" />
-              ) : (
-                <span className="material-symbols-outlined text-on-surface-variant text-[20px]">person</span>
-              )}
-            </button>
-          ) : (
-            <button
-              onClick={() => void signIn()}
-              className="w-8 h-8 rounded-full overflow-hidden border border-outline-variant/30 bg-surface-variant flex-shrink-0 flex items-center justify-center hover:opacity-80 transition-opacity"
-              title="Sign in"
-            >
-              <span className="material-symbols-outlined text-on-surface-variant text-[20px]">person</span>
-            </button>
-          )}
-        </div>
-        <Link href="/">
-          <h1 className="font-headline-lg-mobile text-headline-lg-mobile font-bold text-primary dark:text-primary-fixed-dim">
-            Masareef
-          </h1>
-        </Link>
-        <button
-          onClick={() => {
-            if (status !== "authenticated") {
-              void signIn();
-            }
-          }}
-          className="hover:opacity-80 transition-opacity flex items-center justify-center w-8 h-8 rounded-full text-on-surface-variant"
-        >
-          <span className="material-symbols-outlined">account_balance_wallet</span>
-        </button>
-      </header>
-
-      <ProfileModal isOpen={showProfile} onClose={() => setShowProfile(false)} />
-
-      {/* Desktop Sidebar Navigation - Hidden on Mobile */}
-      <aside className="hidden md:fixed md:left-0 md:top-16 md:h-[calc(100dvh-4rem)] md:w-64 md:bg-surface/60 md:backdrop-blur-xl md:border-r md:border-outline-variant/30 md:z-40 md:flex md:flex-col md:px-4 md:py-6 md:gap-2">
-        <nav className="flex flex-col gap-1 flex-1">
-          {navItems.map((item) => {
-            const isActive = pathname === item.href;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all duration-150 ${
-                  isActive
-                    ? "bg-secondary-container dark:bg-secondary text-on-secondary-container dark:text-on-secondary"
-                    : "text-on-surface-variant hover:bg-surface-variant/20"
-                }`}
+      {/* Top Bar Header */}
+      <header className="fixed top-0 inset-x-0 w-full z-50 pt-safe bg-surface/85 backdrop-blur-xl border-b border-white/5 shadow-[0_1px_12px_rgba(0,0,0,0.4)]">
+        <div className="h-16 px-4 max-w-2xl mx-auto flex items-center justify-between gap-3">
+          {/* Brand Left / Back button */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            {isAddPage ? (
+              <button
+                onClick={() => router.back()}
+                className="w-10 h-10 -ms-1 flex items-center justify-center rounded-full text-on-surface hover:bg-surface-container-high transition-colors"
+                aria-label="Back"
               >
-                <span
-                  className="material-symbols-outlined text-[24px]"
-                  style={{ fontVariationSettings: isActive ? "'FILL' 1" : "'FILL' 0" }}
-                >
-                  {item.icon}
-                </span>
-                <span className="font-label-caps text-label-caps">
-                  {item.label}
-                </span>
-              </Link>
-            );
-          })}
-        </nav>
-        {/* Theme Toggle in Sidebar */}
-        <div className="border-t border-outline-variant/30 pt-4 mt-auto">
-          <button
-            onClick={toggleTheme}
-            className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-on-surface-variant hover:bg-surface-variant/20 transition-all duration-150"
-          >
-            <div className="flex items-center gap-3">
-              <span className="material-symbols-outlined text-[24px]">
-                {theme === "light" ? "light_mode" : "dark_mode"}
-              </span>
-              <span className="font-label-caps text-label-caps">
-                {theme === "light" ? "Light Mode" : "Dark Mode"}
-              </span>
-            </div>
-            <span className="material-symbols-outlined text-[20px] text-on-surface-variant/60">
-              {theme === "light" ? "toggle_on" : "toggle_off"}
-            </span>
-          </button>
-        </div>
-      </aside>
+                <span className="material-symbols-outlined text-[20px]">arrow_back_ios_new</span>
+              </button>
+            ) : null}
 
-      {/* Mobile-Style BottomNavBar - Hidden on Desktop */}
-      <nav className="fixed bottom-0 w-full md:hidden z-50 flex justify-around items-center px-4 pb-6 pt-2 bg-surface/80 dark:bg-surface/80 backdrop-blur-xl shadow-[0px_-10px_25px_-5px_rgba(0,0,0,0.3)]">
-        {navItems.map((item) => {
-          const isActive = pathname === item.href;
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={`flex flex-col items-center justify-center px-4 py-1 rounded-xl transition-all duration-150 group ${
-                isActive
-                  ? "bg-secondary-container dark:bg-secondary text-on-secondary-container dark:text-on-secondary scale-90"
-                  : "text-on-surface-variant hover:bg-surface-variant/20 scale-100"
-              }`}
-            >
-              <span
-                className="material-symbols-outlined text-[24px]"
-                style={{ fontVariationSettings: isActive ? "'FILL' 1" : "'FILL' 0" }}
-              >
-                {item.icon}
-              </span>
-              <span className="font-label-caps text-label-caps mt-1">
-                {item.label}
+            <Link href="/" className="flex items-center gap-2.5 group">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/masareef-logo.png"
+                alt="Masareef"
+                className="h-8 w-8 object-contain rounded-lg shadow-sm group-hover:scale-105 transition-transform"
+              />
+              <span className="font-headline-sm text-headline-sm tracking-tight text-on-surface font-bold">
+                {isAddPage ? (language === "ar-eg" ? "إضافة" : "Add") : "Masareef"}
               </span>
             </Link>
-          );
-        })}
-      </nav>
+          </div>
+
+          {/* Center Cycle Selector */}
+          <div className="relative" ref={cycleMenuRef}>
+            <button
+              onClick={() => setShowCycleMenu((prev) => !prev)}
+              className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-surface-container-high/90 text-on-surface hover:bg-surface-container-highest transition-all border border-white/5 active:scale-95 shadow-sm"
+              title="Select Budget Cycle"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-primary-container animate-pulse shrink-0"></span>
+              <span className="font-label-sm text-label-sm text-on-surface font-semibold truncate max-w-[120px] sm:max-w-[160px]">
+                {activeLabel}
+              </span>
+              <span className="material-symbols-outlined text-[16px] text-on-surface-variant">
+                keyboard_arrow_down
+              </span>
+            </button>
+
+            {/* Cycle Dropdown Popover */}
+            {showCycleMenu && (
+              <div className="absolute top-full mt-2 start-1/2 -translate-x-1/2 w-64 p-2 bg-surface-container-low border border-white/10 rounded-2xl shadow-2xl backdrop-blur-2xl z-50 flex flex-col gap-1 animate-in fade-in zoom-in-95 duration-150">
+                <div className="px-3 py-1 text-[11px] font-semibold text-on-surface-variant uppercase tracking-wider">
+                  {language === "ar-eg" ? "الدورات المالية" : "Budget Cycles"}
+                </div>
+                <div className="max-h-56 overflow-y-auto flex flex-col gap-1 no-scrollbar">
+                  {cycles.map((c: BudgetCycle) => {
+                    const isSelected = c.id === activeCycle?.id;
+                    const label = c.mode === "monthly" && c.month
+                      ? monthLabel(c.month)
+                      : `${formatDate(c.startDate!)} – ${c.endDate ? formatDate(c.endDate) : "Ongoing"}`;
+                    return (
+                      <button
+                        key={c.id}
+                        onClick={() => {
+                          setActiveCycle(c.id);
+                          setShowCycleMenu(false);
+                        }}
+                        className={`flex items-center justify-between px-3 py-2 rounded-xl text-start text-body-sm transition-colors ${
+                          isSelected
+                            ? "bg-primary-container text-on-primary-container font-semibold"
+                            : "text-on-surface hover:bg-surface-container-high"
+                        }`}
+                      >
+                        <span className="truncate">{label}</span>
+                        {isSelected && (
+                          <span className="material-symbols-outlined text-[18px]">check</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="border-t border-white/5 pt-1 mt-1">
+                  <Link
+                    href="/settings"
+                    onClick={() => setShowCycleMenu(false)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-label-sm text-primary hover:bg-surface-container transition-colors"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">tune</span>
+                    <span>{language === "ar-eg" ? "إدارة وتعديل الدورات" : "Manage Cycles"}</span>
+                  </Link>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Right Controls: Avatar */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Profile Avatar Button */}
+            {status === "authenticated" ? (
+              <button
+                onClick={() => setShowProfile(true)}
+                className="w-8 h-8 rounded-full overflow-hidden bg-primary-container text-on-primary-container flex items-center justify-center hover:opacity-90 active:scale-95 transition-all shadow-[0_0_12px_rgba(0,245,160,0.3)]"
+                title={t.nav.profile}
+              >
+                {session.user?.image ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={session.user.image} alt="avatar" className="w-full h-full object-cover" />
+                ) : (
+                  <span className="material-symbols-outlined text-on-primary-container text-[18px]">person</span>
+                )}
+              </button>
+            ) : (
+              <button
+                onClick={() => void signIn()}
+                className="w-8 h-8 rounded-full bg-surface-container-high text-on-surface flex items-center justify-center hover:bg-surface-container-highest active:scale-95 transition-all"
+                title={t.nav.signIn}
+              >
+                <span className="material-symbols-outlined text-on-surface text-[18px]">person</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Profile Modal */}
+      <ProfileModal isOpen={showProfile} onClose={() => setShowProfile(false)} />
+
+      {/* Floating Bottom Navigation Bar */}
+      <div className="fixed bottom-0 inset-x-0 w-full z-50 pb-safe pointer-events-none px-3 pb-3">
+        <nav
+          className="pointer-events-auto mx-auto max-w-lg bg-surface-container-low/90 backdrop-blur-2xl rounded-full px-3 py-1.5 shadow-[0_20px_40px_-10px_rgba(0,0,0,0.85)] border border-white/8 flex items-center justify-between"
+          role="navigation"
+        >
+          {/* Dashboard */}
+          <Link
+            href="/"
+            className={`flex flex-col items-center justify-center min-w-[44px] min-h-[44px] transition-colors ${
+              pathname === "/"
+                ? "text-primary-container font-semibold"
+                : "text-on-surface-variant hover:text-on-surface"
+            }`}
+          >
+            <span
+              className="material-symbols-outlined text-[20px]"
+              style={{ fontVariationSettings: pathname === "/" ? "'FILL' 1" : "'FILL' 0" }}
+            >
+              grid_view
+            </span>
+            <span className="font-label-sm text-[10px] mt-0.5">
+              {language === "ar-eg" ? "الرئيسية" : "Home"}
+            </span>
+          </Link>
+
+          {/* History */}
+          <Link
+            href="/history"
+            className={`flex flex-col items-center justify-center min-w-[44px] min-h-[44px] transition-colors ${
+              pathname === "/history"
+                ? "text-primary-container font-semibold"
+                : "text-on-surface-variant hover:text-on-surface"
+            }`}
+          >
+            <span
+              className="material-symbols-outlined text-[20px]"
+              style={{ fontVariationSettings: pathname === "/history" ? "'FILL' 1" : "'FILL' 0" }}
+            >
+              receipt_long
+            </span>
+            <span className="font-label-sm text-[10px] mt-0.5">
+              {language === "ar-eg" ? "المعاملات" : "History"}
+            </span>
+          </Link>
+
+          {/* Protruding Voice Action Button */}
+          <div className="relative flex items-center justify-center -top-3.5 mx-0.5">
+            <Link
+              href="/add"
+              className="w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-gradient-to-tr from-primary-fixed-dim via-primary-container to-primary text-on-primary-container flex items-center justify-center shadow-[0_0_24px_-4px_rgba(0,245,160,0.55)] hover:scale-105 active:scale-95 transition-transform"
+              aria-label="Add Voice Expense"
+            >
+              <span className="material-symbols-outlined text-[24px] sm:text-[26px] text-on-primary-container" style={{ fontVariationSettings: "'FILL' 1" }}>
+                mic
+              </span>
+            </Link>
+          </div>
+
+          {/* Commitments Quick Link */}
+          <Link
+            href="/commitments"
+            className={`flex flex-col items-center justify-center min-w-[44px] min-h-[44px] transition-colors ${
+              pathname === "/commitments"
+                ? "text-primary-container font-semibold"
+                : "text-on-surface-variant hover:text-on-surface"
+            }`}
+          >
+            <span
+              className="material-symbols-outlined text-[20px]"
+              style={{ fontVariationSettings: pathname === "/commitments" ? "'FILL' 1" : "'FILL' 0" }}
+            >
+              credit_card
+            </span>
+            <span className="font-label-sm text-[10px] mt-0.5">
+              {language === "ar-eg" ? "الالتزامات" : "Bills"}
+            </span>
+          </Link>
+
+          {/* Master Sheet Report Quick Link */}
+          <Link
+            href="/master-sheet"
+            className={`flex flex-col items-center justify-center min-w-[44px] min-h-[44px] transition-colors ${
+              pathname === "/master-sheet"
+                ? "text-primary-container font-semibold"
+                : "text-on-surface-variant hover:text-on-surface"
+            }`}
+          >
+            <span
+              className="material-symbols-outlined text-[20px]"
+              style={{ fontVariationSettings: pathname === "/master-sheet" ? "'FILL' 1" : "'FILL' 0" }}
+            >
+              analytics
+            </span>
+            <span className="font-label-sm text-[10px] mt-0.5">
+              {language === "ar-eg" ? "التقرير" : "Report"}
+            </span>
+          </Link>
+
+          {/* Settings */}
+          <Link
+            href="/settings"
+            className={`flex flex-col items-center justify-center min-w-[44px] min-h-[44px] transition-colors ${
+              pathname === "/settings"
+                ? "text-primary-container font-semibold"
+                : "text-on-surface-variant hover:text-on-surface"
+            }`}
+          >
+            <span
+              className="material-symbols-outlined text-[20px]"
+              style={{ fontVariationSettings: pathname === "/settings" ? "'FILL' 1" : "'FILL' 0" }}
+            >
+              tune
+            </span>
+            <span className="font-label-sm text-[10px] mt-0.5">
+              {language === "ar-eg" ? "الإعدادات" : "Settings"}
+            </span>
+          </Link>
+        </nav>
+      </div>
     </>
   );
 }

@@ -18,6 +18,9 @@ import {
   CycleMode,
   MonthlySettings,
   SavingsGoal,
+  Installment,
+  RecurringExpense,
+  Gameya,
   Transaction,
   currentMonthKey,
   emptyMonthlySettings,
@@ -48,6 +51,20 @@ import {
   updateBudgetCycle,
   setActiveCycle,
   migrateLegacySettings,
+  getInstallments,
+  createInstallment as apiCreateInstallment,
+  payInstallment as apiPayInstallment,
+  deleteInstallment as apiDeleteInstallment,
+  getRecurringExpenses,
+  createRecurringExpense as apiCreateRecurringExpense,
+  payRecurringExpense as apiPayRecurringExpense,
+  deleteRecurringExpense as apiDeleteRecurringExpense,
+  getGameyas,
+  createGameya as apiCreateGameya,
+  payGameyaShare as apiPayGameyaShare,
+  deleteGameya as apiDeleteGameya,
+  getUserLanguage,
+  updateUserLanguage,
 } from "./actions";
 
 const STORAGE_KEY = "masareef-store-v1";
@@ -90,12 +107,16 @@ function unwrap<T>(result: PromiseSettledResult<T>): T {
 const initialState: AppState = {
   transactions: [],
   goals: [],
+  installments: [],
+  recurringExpenses: [],
+  gameyas: [],
   monthlySettings: {},
   cycles: [],
   preferredMode: "monthly",
   groqKey: "",
   geminiKey: "",
   currency: "EGP",
+  language: "ar-eg",
   categories: [] as Category[],
 };
 
@@ -117,7 +138,20 @@ type Action =
   | { type: "SET_CYCLES"; cycles: BudgetCycle[] }
   | { type: "ADD_CYCLE"; cycle: BudgetCycle }
   | { type: "UPDATE_CYCLE"; id: string; patch: Partial<BudgetCycle> }
-  | { type: "SET_PREFERRED_MODE"; mode: CycleMode };
+  | { type: "SET_PREFERRED_MODE"; mode: CycleMode }
+  | { type: "SET_INSTALLMENTS"; installments: Installment[] }
+  | { type: "ADD_INSTALLMENT"; installment: Installment }
+  | { type: "UPDATE_INSTALLMENT"; id: string; patch: Partial<Installment> }
+  | { type: "DELETE_INSTALLMENT"; id: string }
+  | { type: "SET_RECURRING_EXPENSES"; recurringExpenses: RecurringExpense[] }
+  | { type: "ADD_RECURRING_EXPENSE"; recurringExpense: RecurringExpense }
+  | { type: "UPDATE_RECURRING_EXPENSE"; id: string; patch: Partial<RecurringExpense> }
+  | { type: "DELETE_RECURRING_EXPENSE"; id: string }
+  | { type: "SET_GAMEYAS"; gameyas: Gameya[] }
+  | { type: "ADD_GAMEYA"; gameya: Gameya }
+  | { type: "UPDATE_GAMEYA"; id: string; patch: Partial<Gameya> }
+  | { type: "DELETE_GAMEYA"; id: string }
+  | { type: "SET_LANGUAGE"; language: string };
 
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -128,6 +162,10 @@ function reducer(state: AppState, action: Action): AppState {
         monthlySettings: action.state.monthlySettings ?? {},
         goals: action.state.goals ?? [],
         transactions: action.state.transactions ?? [],
+        installments: action.state.installments ?? [],
+        recurringExpenses: action.state.recurringExpenses ?? [],
+        gameyas: action.state.gameyas ?? [],
+        language: action.state.language ?? "ar-eg",
       };
     case "ADD_TRANSACTION":
       return { ...state, transactions: [action.transaction, ...state.transactions] };
@@ -190,6 +228,56 @@ function reducer(state: AppState, action: Action): AppState {
       };
     case "SET_PREFERRED_MODE":
       return { ...state, preferredMode: action.mode };
+    case "SET_INSTALLMENTS":
+      return { ...state, installments: action.installments };
+    case "ADD_INSTALLMENT":
+      return { ...state, installments: [action.installment, ...state.installments] };
+    case "UPDATE_INSTALLMENT":
+      return {
+        ...state,
+        installments: state.installments.map((i) =>
+          i.id === action.id ? { ...i, ...action.patch } : i
+        ),
+      };
+    case "DELETE_INSTALLMENT":
+      return {
+        ...state,
+        installments: state.installments.filter((i) => i.id !== action.id),
+      };
+    case "SET_RECURRING_EXPENSES":
+      return { ...state, recurringExpenses: action.recurringExpenses };
+    case "ADD_RECURRING_EXPENSE":
+      return { ...state, recurringExpenses: [action.recurringExpense, ...state.recurringExpenses] };
+    case "UPDATE_RECURRING_EXPENSE":
+      return {
+        ...state,
+        recurringExpenses: state.recurringExpenses.map((r) =>
+          r.id === action.id ? { ...r, ...action.patch } : r
+        ),
+      };
+    case "DELETE_RECURRING_EXPENSE":
+      return {
+        ...state,
+        recurringExpenses: state.recurringExpenses.filter((r) => r.id !== action.id),
+      };
+    case "SET_GAMEYAS":
+      return { ...state, gameyas: action.gameyas };
+    case "ADD_GAMEYA":
+      return { ...state, gameyas: [action.gameya, ...state.gameyas] };
+    case "UPDATE_GAMEYA":
+      return {
+        ...state,
+        gameyas: state.gameyas.map((g) =>
+          g.id === action.id ? { ...g, ...action.patch } : g
+        ),
+      };
+    case "DELETE_GAMEYA":
+      return {
+        ...state,
+        gameyas: state.gameyas.filter((g) => g.id !== action.id),
+      };
+    case "SET_LANGUAGE":
+      return { ...state, language: action.language };
     default:
       return state;
   }
@@ -204,6 +292,12 @@ export interface StoreApi {
     description: string;
     category: Category;
   }) => Promise<Transaction | null>;
+  addBatchTransactions: (items: Array<{
+    date: string;
+    amount: number;
+    description: string;
+    category: Category;
+  }>) => Promise<Transaction[] | null>;
   updateTransaction: (id: string, patch: Partial<Transaction>) => Promise<void>;
   deleteTransaction: (id: string) => Promise<void>;
   setMonthlySettings: (month: string, settings: MonthlySettings) => Promise<void>;
@@ -230,6 +324,39 @@ export interface StoreApi {
   updateCycle: (id: string, patch: { income?: number; budget?: number; sadqaGoal?: number; endDate?: string; isActive?: boolean }) => Promise<void>;
   setActiveCycle: (id: string) => Promise<void>;
   migrateLegacySettings: () => Promise<void>;
+  // Commitments & Language
+  createInstallment: (data: {
+    name: string;
+    totalAmount: number;
+    monthlyAmount: number;
+    totalMonths: number;
+    dueDay?: number;
+    provider?: string;
+    category?: string;
+    notes?: string;
+  }) => Promise<Installment | null>;
+  payInstallment: (id: string) => Promise<boolean>;
+  deleteInstallment: (id: string) => Promise<void>;
+  createRecurringExpense: (data: {
+    name: string;
+    amount: number;
+    billingCycle?: string;
+    dueDay?: number;
+    category?: string;
+    notes?: string;
+  }) => Promise<RecurringExpense | null>;
+  payRecurringExpense: (id: string) => Promise<boolean>;
+  deleteRecurringExpense: (id: string) => Promise<void>;
+  createGameya: (data: {
+    name: string;
+    monthlyShare: number;
+    totalMonths: number;
+    payoutMonth: number;
+    payoutAmount: number;
+  }) => Promise<Gameya | null>;
+  payGameyaShare: (id: string) => Promise<boolean>;
+  deleteGameya: (id: string) => Promise<void>;
+  setLanguage: (lang: string) => Promise<void>;
 }
 
 const StoreContext = createContext<StoreApi | null>(null);
@@ -334,6 +461,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         geminiKeyResult,
         currencyResult,
         categoriesResult,
+        installmentsResult,
+        recurringResult,
+        gameyasResult,
+        languageResult,
       ] = await Promise.allSettled([
         getTransactions(),
         getGoals(),
@@ -341,6 +472,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         getGeminiKey(),
         getCurrency(),
         getCategories(),
+        getInstallments(),
+        getRecurringExpenses(),
+        getGameyas(),
+        getUserLanguage(),
       ]);
 
       if (loadSeq.current !== myRun) return;
@@ -367,6 +502,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const groqKeyValue = unwrap(groqKeyResult);
       const geminiKeyValue = unwrap(geminiKeyResult);
       const currencyValue = unwrap(currencyResult);
+      const installmentsValue = installmentsResult.status === "fulfilled" ? installmentsResult.value : [];
+      const recurringValue = recurringResult.status === "fulfilled" ? recurringResult.value : [];
+      const gameyasValue = gameyasResult.status === "fulfilled" ? gameyasResult.value : [];
+      const languageValue = languageResult.status === "fulfilled" ? languageResult.value : "ar-eg";
 
       // One-time rescue of items stranded locally by earlier sync failures
       const recovered = await recoverLocalOnly(transactions, goalsList);
@@ -429,12 +568,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         state: {
           transactions: recovered.transactions,
           goals: recovered.goals,
+          installments: installmentsValue,
+          recurringExpenses: recurringValue,
+          gameyas: gameyasValue,
           monthlySettings: settingsMap,
           cycles: cyclesResult,
           preferredMode: "monthly",
           groqKey: groqKeyValue,
           geminiKey: geminiKeyValue,
           currency: currencyValue,
+          language: languageValue,
           categories: unwrap(categoriesResult).map((c) => c.name),
         },
       });
@@ -472,6 +615,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const created = await runWithRetry(() => createTransaction(tx), "Failed to save expense");
     if (!created) return null;
     dispatch({ type: "ADD_TRANSACTION", transaction: created });
+    return created;
+  }, []);
+
+  const addBatchTransactions = useCallback(async (items: Array<{
+    date: string;
+    amount: number;
+    description: string;
+    category: Category;
+  }>): Promise<Transaction[] | null> => {
+    const { bulkCreateTransactions } = await import("@/lib/actions");
+    const created = await runWithRetry(() => bulkCreateTransactions(items), "Failed to save expenses");
+    if (!created || created.length === 0) return null;
+    for (const tx of created) {
+      dispatch({ type: "ADD_TRANSACTION", transaction: tx });
+    }
     return created;
   }, []);
 
@@ -633,11 +791,118 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     dispatch({ type: "SET_CYCLES", cycles });
   }, []);
 
+  // Commitments & Language Callbacks
+  const createInstallmentVal = useCallback(async (data: {
+    name: string;
+    totalAmount: number;
+    monthlyAmount: number;
+    totalMonths: number;
+    dueDay?: number;
+    provider?: string;
+    category?: string;
+    notes?: string;
+  }): Promise<Installment | null> => {
+    const created = await runWithRetry(() => apiCreateInstallment(data), "Failed to save installment");
+    if (!created) return null;
+    dispatch({ type: "ADD_INSTALLMENT", installment: created });
+    toast("قسط جديد اتسجل بنجاح! 👌", "success");
+    return created;
+  }, []);
+
+  const payInstallmentVal = useCallback(async (id: string): Promise<boolean> => {
+    const res = await runWithRetry(() => apiPayInstallment(id), "Failed to pay installment");
+    if (!res) return false;
+    dispatch({ type: "UPDATE_INSTALLMENT", id, patch: res.installment });
+    dispatch({ type: "ADD_TRANSACTION", transaction: res.transaction });
+    toast("سددت قسط الشهر ده يا باشا! 👌", "success");
+    return true;
+  }, []);
+
+  const deleteInstallmentVal = useCallback(async (id: string) => {
+    const prev = stateRef.current.installments.find((i) => i.id === id);
+    dispatch({ type: "DELETE_INSTALLMENT", id });
+    const res = await runWithRetry(() => apiDeleteInstallment(id), "Failed to delete installment");
+    if (res === null && prev) {
+      dispatch({ type: "ADD_INSTALLMENT", installment: prev });
+    }
+  }, []);
+
+  const createRecurringExpenseVal = useCallback(async (data: {
+    name: string;
+    amount: number;
+    billingCycle?: string;
+    dueDay?: number;
+    category?: string;
+    notes?: string;
+  }): Promise<RecurringExpense | null> => {
+    const created = await runWithRetry(() => apiCreateRecurringExpense(data), "Failed to save recurring bill");
+    if (!created) return null;
+    dispatch({ type: "ADD_RECURRING_EXPENSE", recurringExpense: created });
+    toast("الفاتورة اتسجلت بنجاح!", "success");
+    return created;
+  }, []);
+
+  const payRecurringExpenseVal = useCallback(async (id: string): Promise<boolean> => {
+    const res = await runWithRetry(() => apiPayRecurringExpense(id), "Failed to pay recurring bill");
+    if (!res) return false;
+    dispatch({ type: "UPDATE_RECURRING_EXPENSE", id, patch: res.recurring });
+    dispatch({ type: "ADD_TRANSACTION", transaction: res.transaction });
+    toast("فاتورتك اتسددت واتسجلت!", "success");
+    return true;
+  }, []);
+
+  const deleteRecurringExpenseVal = useCallback(async (id: string) => {
+    const prev = stateRef.current.recurringExpenses.find((r) => r.id === id);
+    dispatch({ type: "DELETE_RECURRING_EXPENSE", id });
+    const res = await runWithRetry(() => apiDeleteRecurringExpense(id), "Failed to delete bill");
+    if (res === null && prev) {
+      dispatch({ type: "ADD_RECURRING_EXPENSE", recurringExpense: prev });
+    }
+  }, []);
+
+  const createGameyaVal = useCallback(async (data: {
+    name: string;
+    monthlyShare: number;
+    totalMonths: number;
+    payoutMonth: number;
+    payoutAmount: number;
+  }): Promise<Gameya | null> => {
+    const created = await runWithRetry(() => apiCreateGameya(data), "Failed to save Gam'eya");
+    if (!created) return null;
+    dispatch({ type: "ADD_GAMEYA", gameya: created });
+    toast("الجمعية اتسجلت تمام!", "success");
+    return created;
+  }, []);
+
+  const payGameyaShareVal = useCallback(async (id: string): Promise<boolean> => {
+    const res = await runWithRetry(() => apiPayGameyaShare(id), "Failed to pay Gam'eya share");
+    if (!res) return false;
+    dispatch({ type: "UPDATE_GAMEYA", id, patch: res.gameya });
+    dispatch({ type: "ADD_TRANSACTION", transaction: res.transaction });
+    toast("سهم الجمعية اتدفع واتسجل!", "success");
+    return true;
+  }, []);
+
+  const deleteGameyaVal = useCallback(async (id: string) => {
+    const prev = stateRef.current.gameyas.find((g) => g.id === id);
+    dispatch({ type: "DELETE_GAMEYA", id });
+    const res = await runWithRetry(() => apiDeleteGameya(id), "Failed to delete Gam'eya");
+    if (res === null && prev) {
+      dispatch({ type: "ADD_GAMEYA", gameya: prev });
+    }
+  }, []);
+
+  const setLanguageVal = useCallback(async (lang: string) => {
+    dispatch({ type: "SET_LANGUAGE", language: lang });
+    await runWithRetry(() => updateUserLanguage(lang), "Failed to save language");
+  }, []);
+
   const api = useMemo<StoreApi>(
     () => ({
       state,
       loaded,
       addTransaction,
+      addBatchTransactions,
       updateTransaction: updateTransactionById,
       deleteTransaction: deleteTransactionById,
       setMonthlySettings: setMonthlySettingsForMonth,
@@ -656,8 +921,50 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       updateCycle: updateCycleVal,
       setActiveCycle: setActiveCycleVal,
       migrateLegacySettings: migrateLegacySettingsVal,
+      // Commitments & Language
+      createInstallment: createInstallmentVal,
+      payInstallment: payInstallmentVal,
+      deleteInstallment: deleteInstallmentVal,
+      createRecurringExpense: createRecurringExpenseVal,
+      payRecurringExpense: payRecurringExpenseVal,
+      deleteRecurringExpense: deleteRecurringExpenseVal,
+      createGameya: createGameyaVal,
+      payGameyaShare: payGameyaShareVal,
+      deleteGameya: deleteGameyaVal,
+      setLanguage: setLanguageVal,
     }),
-    [state, loaded, addTransaction, updateTransactionById, deleteTransactionById, setMonthlySettingsForMonth, addGoalGoal, updateGoalById, deleteGoalById, setGroqKeyVal, setCurrencyVal, setGeminiKeyVal, setCategories, updateUserDisplayNameVal, updateUserImageVal, setPreferredModeVal, createCycleVal, updateCycleVal, setActiveCycleVal, migrateLegacySettingsVal]
+    [
+      state,
+      loaded,
+      addTransaction,
+      updateTransactionById,
+      deleteTransactionById,
+      setMonthlySettingsForMonth,
+      addGoalGoal,
+      updateGoalById,
+      deleteGoalById,
+      setGroqKeyVal,
+      setCurrencyVal,
+      setGeminiKeyVal,
+      setCategories,
+      updateUserDisplayNameVal,
+      updateUserImageVal,
+      setPreferredModeVal,
+      createCycleVal,
+      updateCycleVal,
+      setActiveCycleVal,
+      migrateLegacySettingsVal,
+      createInstallmentVal,
+      payInstallmentVal,
+      deleteInstallmentVal,
+      createRecurringExpenseVal,
+      payRecurringExpenseVal,
+      deleteRecurringExpenseVal,
+      createGameyaVal,
+      payGameyaShareVal,
+      deleteGameyaVal,
+      setLanguageVal,
+    ]
   );
 
   return <StoreContext.Provider value={api}>{children}</StoreContext.Provider>;
@@ -1320,4 +1627,134 @@ export function useCycleDashboardData(cycleId: string): DashboardData {
       trends,
     };
   }, [state.transactions, state.cycles, cycleId]);
+}
+
+// ============================
+// Commitment Hooks
+// ============================
+
+export function useInstallments(): Installment[] {
+  const { state } = useStore();
+  return state.installments;
+}
+
+export function useRecurringExpenses(): RecurringExpense[] {
+  const { state } = useStore();
+  return state.recurringExpenses;
+}
+
+export function useGameyas(): Gameya[] {
+  const { state } = useStore();
+  return state.gameyas;
+}
+
+export interface CommitmentSummary {
+  totalMonthly: number;
+  installmentsMonthly: number;
+  recurringMonthly: number;
+  gameyasMonthly: number;
+  paidThisMonth: number;
+  remainingCommitments: number;
+  upcoming: Array<{
+    id: string;
+    type: "installment" | "recurring" | "gameya";
+    name: string;
+    amount: number;
+    dueDay: number;
+    isPaidThisMonth: boolean;
+    provider?: string | null;
+  }>;
+}
+
+export function useCommitmentSummary(): CommitmentSummary {
+  const { state } = useStore();
+  return useMemo(() => {
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const currentMonth = now.getMonth();
+
+    const isDateThisMonth = (iso?: string | null) => {
+      if (!iso) return false;
+      const d = new Date(iso);
+      return d.getFullYear() === currentYear && d.getMonth() === currentMonth;
+    };
+
+    let installmentsMonthly = 0;
+    let recurringMonthly = 0;
+    let gameyasMonthly = 0;
+    let paidThisMonth = 0;
+
+    const upcoming: CommitmentSummary["upcoming"] = [];
+
+    for (const inst of state.installments) {
+      if (inst.status === "active") {
+        installmentsMonthly += inst.monthlyAmount;
+        const isPaid = isDateThisMonth(inst.lastPaidDate);
+        if (isPaid) paidThisMonth += inst.monthlyAmount;
+        upcoming.push({
+          id: inst.id,
+          type: "installment",
+          name: inst.name,
+          amount: inst.monthlyAmount,
+          dueDay: inst.dueDay,
+          isPaidThisMonth: isPaid,
+          provider: inst.provider,
+        });
+      }
+    }
+
+    for (const rec of state.recurringExpenses) {
+      if (rec.isActive) {
+        let monthlyEquiv = rec.amount;
+        if (rec.billingCycle === "yearly") monthlyEquiv = Math.round(rec.amount / 12);
+        else if (rec.billingCycle === "weekly") monthlyEquiv = Math.round(rec.amount * 4.33);
+
+        recurringMonthly += monthlyEquiv;
+        const isPaid = isDateThisMonth(rec.lastPaidDate);
+        if (isPaid) paidThisMonth += monthlyEquiv;
+        upcoming.push({
+          id: rec.id,
+          type: "recurring",
+          name: rec.name,
+          amount: rec.amount,
+          dueDay: rec.dueDay,
+          isPaidThisMonth: isPaid,
+        });
+      }
+    }
+
+    for (const g of state.gameyas) {
+      if (g.paidMonths < g.totalMonths) {
+        gameyasMonthly += g.monthlyShare;
+        const isPaid = isDateThisMonth(g.lastPaidDate);
+        if (isPaid) paidThisMonth += g.monthlyShare;
+        upcoming.push({
+          id: g.id,
+          type: "gameya",
+          name: `جمعية: ${g.name}`,
+          amount: g.monthlyShare,
+          dueDay: 1,
+          isPaidThisMonth: isPaid,
+        });
+      }
+    }
+
+    upcoming.sort((a, b) => {
+      if (a.isPaidThisMonth !== b.isPaidThisMonth) return a.isPaidThisMonth ? 1 : -1;
+      return a.dueDay - b.dueDay;
+    });
+
+    const totalMonthly = installmentsMonthly + recurringMonthly + gameyasMonthly;
+    const remainingCommitments = Math.max(0, totalMonthly - paidThisMonth);
+
+    return {
+      totalMonthly,
+      installmentsMonthly,
+      recurringMonthly,
+      gameyasMonthly,
+      paidThisMonth,
+      remainingCommitments,
+      upcoming,
+    };
+  }, [state.installments, state.recurringExpenses, state.gameyas]);
 }
