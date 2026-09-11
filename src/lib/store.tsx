@@ -71,6 +71,41 @@ const STORAGE_KEY = "masareef-store-v1";
 const MIGRATED_KEY = "masareef-migrated-v1";
 const MIGRATED_SIGS_KEY = "masareef-migrated-sigs";
 
+function safeGetItem(key: string): string | null {
+  try {
+    return typeof window !== "undefined" && window.localStorage ? localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeSetItem(key: string, value: string): boolean {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return false;
+    localStorage.setItem(key, value);
+    return true;
+  } catch {
+    // If quota is exceeded, try to free space by pruning legacy/non-essential cache
+    try {
+      localStorage.removeItem(MIGRATED_SIGS_KEY);
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.setItem(key, value);
+      return true;
+    } catch {
+      // Storage quota hard-limit reached; silently fail without throwing QuotaExceededError
+      return false;
+    }
+  }
+}
+
+function safeRemoveItem(key: string): void {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      localStorage.removeItem(key);
+    }
+  } catch {}
+}
+
 function toast(message: string, type: "error" | "success" = "error") {
   document.dispatchEvent(new CustomEvent("toast", { detail: { message, type } }));
 }
@@ -365,17 +400,17 @@ async function recoverLocalOnly(serverTxs: Transaction[], serverGoals: SavingsGo
   let outTxs = serverTxs;
   let outGoals = serverGoals;
   try {
-    if (localStorage.getItem(MIGRATED_KEY)) {
+    if (safeGetItem(MIGRATED_KEY)) {
       return { transactions: outTxs, goals: outGoals };
     }
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = safeGetItem(STORAGE_KEY);
     if (!raw) {
-      localStorage.setItem(MIGRATED_KEY, "1");
+      safeSetItem(MIGRATED_KEY, "1");
       return { transactions: outTxs, goals: outGoals };
     }
     const parsed = JSON.parse(raw);
     const doneSigs = new Set<string>(
-      (() => { try { return JSON.parse(localStorage.getItem(MIGRATED_SIGS_KEY) ?? "[]"); } catch { return []; } })()
+      (() => { try { return JSON.parse(safeGetItem(MIGRATED_SIGS_KEY) ?? "[]"); } catch { return []; } })()
     );
     const serverTxSigs = new Set(serverTxs.map(txSig));
     const serverGoalSigs = new Set(serverGoals.map(goalSig));
@@ -423,13 +458,14 @@ async function recoverLocalOnly(serverTxs: Transaction[], serverGoals: SavingsGo
       }
     }
 
-    localStorage.setItem(MIGRATED_SIGS_KEY, JSON.stringify(Array.from(doneSigs)));
+    safeSetItem(MIGRATED_SIGS_KEY, JSON.stringify(Array.from(doneSigs)));
     if (!failed) {
-      localStorage.setItem(MIGRATED_KEY, "1");
+      safeSetItem(MIGRATED_KEY, "1");
+      safeRemoveItem(STORAGE_KEY);
       if (recoveredCount > 0) toast(`Recovered ${recoveredCount} offline item(s) to your account`, "success");
     }
   } catch (err) {
-    console.error("Recovery merge failed:", err);
+    console.warn("Recovery merge skipped:", err);
   }
   return { transactions: outTxs, goals: outGoals };
 }
@@ -589,13 +625,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // Persist to localStorage ONLY after at least one fully-successful server sync,
   // so failed loads can never overwrite a good backup with empty state.
   // Never persist API keys — they stay in memory/server only (XSS would steal them).
+  // Bound stored transactions to latest 50 to prevent QuotaExceededError in localStorage.
   useEffect(() => {
     if (loaded && hasSyncedOnce.current) {
       try {
         const { groqKey: _groqOmitted, geminiKey: _geminiOmitted, ...safe } = state;
         void _groqOmitted;
         void _geminiOmitted;
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(safe));
+        const trimmedSafe = {
+          ...safe,
+          transactions: safe.transactions.slice(0, 50),
+        };
+        safeSetItem(STORAGE_KEY, JSON.stringify(trimmedSafe));
       } catch {}
     }
   }, [state, loaded]);
@@ -1309,9 +1350,9 @@ export function useActiveCycle(): BudgetCycle | null {
   const { state } = useStore();
   const now = new Date();
   
-  // First check for explicitly active custom cycle
-  const activeCustom = state.cycles.find((c) => c.mode === "custom" && c.isActive);
-  if (activeCustom) return activeCustom;
+  // First check for ANY cycle explicitly active
+  const explicitlyActive = state.cycles.find((c) => c.isActive);
+  if (explicitlyActive) return explicitlyActive;
   
   // For monthly mode, find cycle matching current month
   const currentMonth = monthKey(now);
@@ -1320,7 +1361,9 @@ export function useActiveCycle(): BudgetCycle | null {
   
   // Fallback: most recent monthly cycle
   const monthlyCycles = state.cycles.filter((c) => c.mode === "monthly").sort((a, b) => (b.month ?? "").localeCompare(a.month ?? ""));
-  return monthlyCycles[0] ?? null;
+  if (monthlyCycles[0]) return monthlyCycles[0];
+
+  return state.cycles[0] ?? null;
 }
 
 export function useCycle(cycleId: string): BudgetCycle | undefined {
@@ -1341,6 +1384,29 @@ function getCycleDateRange(cycle: BudgetCycle): { start: Date; end: Date | null 
     return { start, end };
   }
   return { start: new Date(), end: null };
+}
+
+function getCycleDayMetrics(cycle: BudgetCycle) {
+  const { start, end } = getCycleDateRange(cycle);
+  const cycleEnd = end ?? new Date();
+  let daysInPeriod: number;
+  if (cycle.mode === "monthly" && cycle.month) {
+    const [year, month] = cycle.month.split("-").map(Number);
+    daysInPeriod = new Date(year, month, 0).getDate();
+  } else {
+    daysInPeriod = Math.max(1, Math.round((cycleEnd.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
+  }
+  const now = new Date();
+  const isPast = now > cycleEnd;
+  let daysElapsed: number;
+  if (isPast) {
+    daysElapsed = daysInPeriod;
+  } else if (cycle.mode === "monthly" && cycle.month && monthKey(now) === cycle.month) {
+    daysElapsed = Math.min(daysInPeriod, Math.max(1, now.getDate()));
+  } else {
+    daysElapsed = Math.min(daysInPeriod, Math.max(1, Math.ceil((now.getTime() - start.getTime()) / (1000 * 60 * 60 * 24))));
+  }
+  return { start, end: cycleEnd, daysInPeriod, daysElapsed, isPast };
 }
 
 function isTransactionInCycle(txDate: string, cycle: BudgetCycle): boolean {
@@ -1437,12 +1503,7 @@ export function useCyclePacingData(cycleId: string): PacingData {
     const budget = cycle.budget || cycle.income;
     if (!budget) return empty;
 
-    const { start, end } = getCycleDateRange(cycle);
-    const cycleEnd = end ?? new Date();
-    const daysInPeriod = Math.ceil((cycleEnd.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-    const now = new Date();
-    const isPast = now > cycleEnd;
-    const daysElapsed = isPast ? daysInPeriod : Math.ceil((now.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+    const { start, daysInPeriod, daysElapsed, isPast } = getCycleDayMetrics(cycle);
 
     const dailySpend = new Map<number, number>();
     for (const tx of state.transactions) {
@@ -1527,13 +1588,8 @@ export function useCycleDashboardData(cycleId: string): DashboardData {
         trends: [],
       };
     }
-    const { start, end } = getCycleDateRange(cycle);
-    const cycleEnd = end ?? new Date();
+    const { start, daysInPeriod, daysElapsed, isPast } = getCycleDayMetrics(cycle);
     const budget = cycle.budget || cycle.income;
-    const daysInPeriod = Math.ceil((cycleEnd.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-    const now = new Date();
-    const isPast = now > cycleEnd;
-    const daysElapsed = isPast ? daysInPeriod : Math.ceil((now.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
 
     const cycleTxs: Transaction[] = [];
     const dailySpend = new Map<number, number>();

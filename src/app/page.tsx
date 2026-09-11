@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -14,6 +14,15 @@ import {
   BudgetCycle,
 } from "@/lib/types";
 import { useTranslation } from "@/lib/i18n/context";
+import {
+  ResponsiveContainer,
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+} from "recharts";
 
 const categoryTranslations: Record<string, string> = {
   Food: "أكل وشرب 🍔",
@@ -48,6 +57,10 @@ export default function Dashboard() {
   const { state, setCurrency } = useStore();
   const activeCycle = useActiveCycle();
   const { language, t } = useTranslation();
+  const [isMounted, setIsMounted] = useState(false);
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
 
   const { totals, breakdown, pacing } = useCycleDashboardData(activeCycle?.id ?? "");
 
@@ -71,6 +84,24 @@ export default function Dashboard() {
   const recommendedDailyTarget = Math.max(0, Math.round(remainingLiquidity / daysRemaining));
   const isOverPaced = idealDailyBurn > 0 && currentDailyBurn > idealDailyBurn && spentAmount > (idealDailyBurn * daysElapsed);
   const overPaceAmount = Math.max(0, Math.round(spentAmount - (idealDailyBurn * daysElapsed)));
+
+  // Fallback pacing points if cycle not initialized yet
+  const chartPoints = useMemo(() => {
+    if (pacing.points && pacing.points.length > 0) return pacing.points;
+    if (budgetAmount > 0) {
+      const pts = [];
+      for (let day = 1; day <= daysInMonth; day++) {
+        const ideal = Math.max(0, Math.round(budgetAmount * (1 - day / daysInMonth)));
+        pts.push({
+          day: String(day),
+          ideal,
+          remaining: day <= daysElapsed ? Math.max(0, Math.round(budgetAmount - (spentAmount / daysElapsed) * day)) : null,
+        });
+      }
+      return pts;
+    }
+    return [];
+  }, [pacing.points, budgetAmount, daysInMonth, daysElapsed, spentAmount]);
 
   // Sadqa telemetry
   const sadqaGoal = totals.sadqaGoal > 0 ? totals.sadqaGoal : Math.round(incomePool * 0.1);
@@ -245,101 +276,132 @@ export default function Dashboard() {
           </section>
         </div>
 
-        {/* Budget Pacing Alert Ribbon (Friction Warning & Burn Envelope) */}
-        <section className="w-full rounded-2xl bg-surface-container p-4 shadow-md relative overflow-hidden border border-white/5">
-          <div className="flex items-start gap-3">
-            <div className={`w-9 h-9 rounded-xl ${isOverPaced ? "bg-error-container/40 text-error" : "bg-primary-container/15 text-primary-container"} flex items-center justify-center shrink-0`}>
-              <span className="material-symbols-outlined text-[20px]">
-                {isOverPaced ? "speed" : "verified"}
-              </span>
+        {/* Budget Pacing Section (Rich Interactive Chart matching user specs) */}
+        <section className="w-full rounded-2xl bg-surface-container p-5 shadow-lg relative overflow-hidden border border-white/5">
+          {/* Header */}
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <div className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-primary text-[22px]">show_chart</span>
+              <h2 className="font-title-md text-title-md text-on-surface font-semibold">
+                {language === "ar-eg" ? "معدل استهلاك الميزانية" : "Budget Pacing"}
+              </h2>
             </div>
-            <div className="flex flex-col min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-1 flex-wrap">
-                <span className={`font-label-md text-label-md font-semibold uppercase tracking-wider ${isOverPaced ? "text-error" : "text-primary-container"}`}>
-                  {isOverPaced
-                    ? `${formatAmount(overPaceAmount)} ${currency} ${language === "ar-eg" ? "فوق المعدل الآمن" : "Over Pace"}`
-                    : (language === "ar-eg" ? "المعدل منضبط وممتاز" : "Optimal Pacing Tempo")}
-                </span>
-                <span className={`px-2 py-0.5 rounded-full font-label-sm text-label-sm ${isOverPaced ? "bg-error-container/60 text-on-error-container" : "bg-primary-container/15 text-primary-container"}`}>
-                  {language === "ar-eg" ? `يوم ${Math.min(daysInMonth, daysElapsed)} من ${daysInMonth}` : `Day ${Math.min(daysInMonth, daysElapsed)} of ${daysInMonth}`}
-                </span>
-              </div>
-              <p className="font-body-md text-body-md text-on-surface mt-1 leading-snug">
-                {language === "ar-eg" ? "الإنفاق الموصى به: " : "Recommended target: "}
-                <span className="font-semibold text-primary">
-                  ≈ {formatAmount(recommendedDailyTarget)} {currency}/{language === "ar-eg" ? "يوم" : "day"}
-                </span>{" "}
-                {language === "ar-eg"
-                  ? (daysRemaining === 1
-                      ? "ليوم واحد متبقي."
-                      : daysRemaining <= 10
-                      ? `للـ ${daysRemaining} أيام المتبقية.`
-                      : `للـ ${daysRemaining} يوماً متبقياً.`)
-                  : `for remaining ${daysRemaining} days.`}
-              </p>
+            <span className={`px-2.5 py-0.5 rounded-full font-label-sm text-label-sm font-semibold ${isOverPaced ? "bg-error-container/60 text-on-error-container" : "bg-primary-container/15 text-primary"}`}>
+              {language === "ar-eg" ? `يوم ${Math.min(daysInMonth, daysElapsed)} من ${daysInMonth}` : `Day ${Math.min(daysInMonth, daysElapsed)} of ${daysInMonth}`}
+            </span>
+          </div>
 
-              {/* Enhanced Kinetic FinTech Pacing Graph */}
-              <div className="w-full h-14 mt-3 relative overflow-hidden rounded-xl bg-surface-container-lowest/60 p-1 border border-white/5">
-                <svg className="w-full h-full" fill="none" preserveAspectRatio="none" viewBox="0 0 320 54">
-                  <defs>
-                    <linearGradient id="pacingAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor={isOverPaced ? "#f43f5e" : "#00f5a0"} stopOpacity="0.32" />
-                      <stop offset="100%" stopColor={isOverPaced ? "#f43f5e" : "#00f5a0"} stopOpacity="0.0" />
-                    </linearGradient>
-                    <filter id="pacingGlow" x="-20%" y="-20%" width="140%" height="140%">
-                      <feGaussianBlur stdDeviation="2.5" result="blur" />
-                      <feMerge>
-                        <feMergeNode in="blur" />
-                        <feMergeNode in="SourceGraphic" />
-                      </feMerge>
-                    </filter>
-                  </defs>
-                  {/* Ideal Pace Guideline (Dotted) */}
-                  <line stroke="#64748b" strokeDasharray="3 3" strokeOpacity="0.4" strokeWidth="1.5" x1="0" x2="320" y1="46" y2="16" />
-                  {/* Gradient Area Fill */}
-                  <path
-                    d={isOverPaced
-                      ? "M 0 46 Q 90 44 160 26 T 230 15 L 230 54 L 0 54 Z"
-                      : "M 0 46 Q 90 42 160 36 T 230 32 L 230 54 L 0 54 Z"}
-                    fill="url(#pacingAreaGrad)"
+          {/* Metric Sub-header */}
+          <div className="flex flex-col gap-0.5 mb-3">
+            <p className={`font-label-md text-sm font-bold uppercase tracking-wider ${isOverPaced ? "text-error" : "text-primary"}`}>
+              {pacing.paceDelta !== null
+                ? pacing.paceDelta >= 0
+                  ? `${formatAmount(pacing.paceDelta)} ${currency} ${language === "ar-eg" ? "تحت سقف الصرف (وفر)" : "UNDER PACE"}`
+                  : `${formatAmount(Math.abs(pacing.paceDelta))} ${currency} ${language === "ar-eg" ? "فوق سقف الصرف" : "OVER PACE"}`
+                : isOverPaced
+                ? `${formatAmount(overPaceAmount)} ${currency} ${language === "ar-eg" ? "فوق سقف الصرف" : "OVER PACE"}`
+                : (language === "ar-eg" ? "المعدل منضبط وممتاز" : "OPTIMAL TEMPO")}
+            </p>
+            <p className="font-body-sm text-sm text-on-surface-variant">
+              {language === "ar-eg" ? "الإنفاق الآمن الموصى به: " : "Safe to spend: "}
+              <span className="font-semibold text-on-surface font-tabular-item">
+                ≈ {formatAmount(pacing.safeDailySpend ?? recommendedDailyTarget)} {currency}
+              </span>
+              {" "}
+              {language === "ar-eg"
+                ? (daysRemaining === 1
+                    ? "ليوم واحد متبقي."
+                    : daysRemaining <= 10
+                    ? `يومياً للـ ${daysRemaining} أيام المتبقية.`
+                    : `يومياً للـ ${daysRemaining} يوماً متبقياً.`)
+                : `/ day for the rest of the month.`}
+            </p>
+          </div>
+
+          {/* Line Chart */}
+          <div className="w-full h-52 relative pt-2">
+            {isMounted && chartPoints.length > 0 ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={chartPoints} margin={{ top: 8, right: 8, left: -22, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255, 255, 255, 0.07)" vertical={false} />
+                  <XAxis
+                    dataKey="day"
+                    stroke="#86948a"
+                    fontSize={11}
+                    tickLine={false}
+                    axisLine={{ stroke: "rgba(255, 255, 255, 0.08)" }}
+                    interval="preserveStartEnd"
                   />
-                  {/* Trajectory Spline */}
-                  <path
-                    d={isOverPaced
-                      ? "M 0 46 Q 90 44 160 26 T 230 15"
-                      : "M 0 46 Q 90 42 160 36 T 230 32"}
-                    stroke={isOverPaced ? "#f43f5e" : "#00f5a0"}
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    filter="url(#pacingGlow)"
+                  <YAxis
+                    stroke="#86948a"
+                    fontSize={11}
+                    tickLine={false}
+                    axisLine={false}
+                    domain={[0, Math.max(1000, budgetAmount > 0 ? budgetAmount : 10000)]}
+                    tickFormatter={(v: number) => `${Math.round(v / 1000)}k`}
                   />
-                  {/* Projected Trajectory */}
-                  <path
-                    d={isOverPaced ? "M 230 15 L 320 6" : "M 230 32 L 320 22"}
-                    stroke={isOverPaced ? "#f43f5e" : "#00f5a0"}
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: "#1c2026",
+                      borderColor: "rgba(255, 255, 255, 0.1)",
+                      borderRadius: "12px",
+                      boxShadow: "0 10px 25px -5px rgba(0, 0, 0, 0.5)",
+                    }}
+                    itemStyle={{ color: "#dfe2eb", fontSize: "12px" }}
+                    labelStyle={{ color: "#4edea3", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}
+                    formatter={(val, name) => [
+                      val !== null && val !== undefined ? `${formatAmount(Number(val))} ${currency}` : null,
+                      name === "ideal"
+                        ? (language === "ar-eg" ? "المعدل المثالي" : "Ideal remaining")
+                        : (language === "ar-eg" ? "المتبقي الفعلي" : "Actual remaining")
+                    ]}
+                    labelFormatter={(label) => `${language === "ar-eg" ? "يوم" : "Day"} ${label}`}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="ideal"
+                    stroke="#86948a"
+                    strokeWidth={1.5}
                     strokeDasharray="4 4"
-                    strokeOpacity="0.5"
-                    strokeWidth="1.5"
+                    dot={false}
+                    isAnimationActive={false}
                   />
-                  {/* Telemetry Radar Ping */}
-                  <circle
-                    cx="230"
-                    cy={isOverPaced ? 15 : 32}
-                    r="7"
-                    fill={isOverPaced ? "#f43f5e" : "#00f5a0"}
-                    className="animate-ping opacity-35"
+                  <Line
+                    type="monotone"
+                    dataKey="remaining"
+                    stroke={isOverPaced ? "#ffb4ab" : "#4edea3"}
+                    strokeWidth={2.5}
+                    dot={{
+                      r: 4,
+                      fill: isOverPaced ? "#ffb4ab" : "#6ffbbe",
+                      stroke: isOverPaced ? "#93000a" : "#003824",
+                      strokeWidth: 2,
+                    }}
+                    activeDot={{
+                      r: 6,
+                      fill: isOverPaced ? "#ffb4ab" : "#10b981",
+                      stroke: "#ffffff",
+                      strokeWidth: 2,
+                    }}
+                    connectNulls={false}
+                    isAnimationActive={false}
                   />
-                  <circle
-                    cx="230"
-                    cy={isOverPaced ? 15 : 32}
-                    r="4.5"
-                    fill={isOverPaced ? "#93000a" : "#003921"}
-                    stroke={isOverPaced ? "#f43f5e" : "#00f5a0"}
-                    strokeWidth="2"
-                  />
-                </svg>
+                </LineChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="h-full flex flex-col items-center justify-center text-center p-4 gap-2 text-on-surface-variant">
+                <span className="material-symbols-outlined text-[28px] text-primary/60">query_stats</span>
+                <p className="text-body-sm font-medium">
+                  {language === "ar-eg" ? "حدد ميزانية الدورة لتفعيل مسار الصرف التفاعلي" : "Set a monthly budget to activate pacing telemetry"}
+                </p>
+                <Link
+                  href="/settings"
+                  className="px-3 py-1.5 rounded-xl bg-surface-container-high text-primary hover:bg-surface-bright text-label-sm font-semibold transition-colors border border-white/5"
+                >
+                  {language === "ar-eg" ? "تحديد الميزانية" : "Set Budget"}
+                </Link>
               </div>
-            </div>
+            )}
           </div>
         </section>
 

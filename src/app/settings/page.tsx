@@ -224,143 +224,85 @@ export default function SettingsPage() {
           </p>
         </div>
 
-        {/* Appearance & Language Preferences Row (Half-width each) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {/* Appearance Theme Selector Card */}
-          <div className="bg-surface-container rounded-2xl p-4 flex flex-col justify-between gap-3 shadow-md relative overflow-hidden border border-white/5">
-            <div className="flex items-start justify-between">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-surface-container-high flex items-center justify-center text-primary-container border border-white/5 shrink-0">
-                  <span className="material-symbols-outlined text-[20px]">palette</span>
-                </div>
-                <div className="min-w-0">
-                  <h2 className="font-title-md text-title-md text-on-surface font-semibold truncate">
-                    {language === "ar-eg" ? "المظهر والسمات" : "Appearance"}
-                  </h2>
-                  <p className="font-body-sm text-[11px] text-on-surface-variant truncate">
-                    {language === "ar-eg" ? "اختر نمط الألوان المفضل" : "Choose visual theme"}
-                  </p>
-                </div>
+        {/* Appearance & Language Preferences Row (Compact half-size cards) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {/* Appearance Compact Card */}
+          <div className="bg-surface-container rounded-2xl p-3 flex items-center justify-between gap-2 shadow-sm border border-white/5">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-surface-container-high flex items-center justify-center text-primary shrink-0 border border-white/5">
+                <span className="material-symbols-outlined text-[18px]">palette</span>
               </div>
-              <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary-container font-label-sm text-[11px] font-semibold flex items-center gap-1 shrink-0">
-                <span className="w-1.5 h-1.5 rounded-full bg-primary-container animate-pulse"></span>
-                <span>Active</span>
+              <span className="font-title-md text-sm text-on-surface font-semibold truncate">
+                {language === "ar-eg" ? "المظهر" : "Appearance"}
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              {/* Dark Mode Card */}
-              <div
+            {/* Segmented Pill Selector */}
+            <div className="bg-surface-container-lowest p-1 rounded-xl flex items-center gap-1 border border-white/5 shrink-0">
+              <button
+                type="button"
                 onClick={() => setTheme("dark")}
-                className={`relative flex flex-col gap-1.5 p-3 rounded-xl bg-surface-container-lowest cursor-pointer transition-all ${
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
                   theme === "dark"
-                    ? "border-2 border-primary-container shadow-[0_0_16px_-4px_rgba(0,245,160,0.35)]"
-                    : "border border-surface-container-highest opacity-70 hover:opacity-100"
+                    ? "bg-surface-container-high text-primary shadow-sm"
+                    : "text-on-surface-variant hover:text-on-surface"
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <div className="w-7 h-7 rounded-lg bg-surface-container-high text-primary-container flex items-center justify-center">
-                    <span className="material-symbols-outlined text-[18px]">dark_mode</span>
-                  </div>
-                  {theme === "dark" && (
-                    <span className="w-2 h-2 rounded-full bg-primary-container shadow-[0_0_8px_rgba(0,245,160,0.8)]"></span>
-                  )}
-                </div>
-                <div className="flex flex-col">
-                  <span className="font-label-md text-sm text-on-surface font-semibold">Dark Mode</span>
-                  <span className="font-label-sm text-[11px] text-primary-container truncate">Obsidian Kinetic</span>
-                </div>
-              </div>
-
-              {/* Light Mode Card */}
-              <div
+                <span className="material-symbols-outlined text-[14px]">dark_mode</span>
+                <span>Dark</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setTheme("light")}
-                className={`relative flex flex-col gap-1.5 p-3 rounded-xl bg-surface-container-low cursor-pointer transition-all ${
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
                   theme === "light"
-                    ? "border-2 border-primary shadow-[0_0_16px_-4px_rgba(0,105,72,0.35)]"
-                    : "border border-surface-container-highest opacity-70 hover:opacity-100"
+                    ? "bg-surface-container-high text-primary shadow-sm"
+                    : "text-on-surface-variant hover:text-on-surface"
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <div className="w-7 h-7 rounded-lg bg-surface-container text-on-surface-variant flex items-center justify-center">
-                    <span className="material-symbols-outlined text-[18px]">light_mode</span>
-                  </div>
-                  {theme === "light" && (
-                    <span className="w-2 h-2 rounded-full bg-primary shadow-[0_0_8px_rgba(0,105,72,0.8)]"></span>
-                  )}
-                </div>
-                <div className="flex flex-col">
-                  <span className="font-label-md text-sm text-on-surface font-semibold">Light Mode</span>
-                  <span className="font-label-sm text-[11px] text-on-surface-variant truncate">Clean Mint</span>
-                </div>
-              </div>
+                <span className="material-symbols-outlined text-[14px]">light_mode</span>
+                <span>Light</span>
+              </button>
             </div>
           </div>
 
-          {/* Language Preferences Card */}
-          <div className="bg-surface-container rounded-2xl p-4 flex flex-col justify-between gap-3 shadow-md relative overflow-hidden border border-white/5">
-            <div className="flex items-start justify-between">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-surface-container-high flex items-center justify-center text-primary-container border border-white/5 shrink-0">
-                  <span className="material-symbols-outlined text-[20px]">translate</span>
-                </div>
-                <div className="min-w-0">
-                  <h2 className="font-title-md text-title-md text-on-surface font-semibold truncate">
-                    {language === "ar-eg" ? "لغة التطبيق" : "Language"}
-                  </h2>
-                  <p className="font-body-sm text-[11px] text-on-surface-variant truncate">
-                    {language === "ar-eg" ? "التبديل بين العامية والإنجليزية" : "Egyptian Arabic or English"}
-                  </p>
-                </div>
+          {/* Language Compact Card */}
+          <div className="bg-surface-container rounded-2xl p-3 flex items-center justify-between gap-2 shadow-sm border border-white/5">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-surface-container-high flex items-center justify-center text-primary shrink-0 border border-white/5">
+                <span className="material-symbols-outlined text-[18px]">translate</span>
               </div>
-              <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary-container font-label-sm text-[11px] font-semibold flex items-center gap-1 shrink-0">
-                <span className="w-1.5 h-1.5 rounded-full bg-primary-container animate-pulse"></span>
-                <span>{language === "ar-eg" ? "العامية" : "EN"}</span>
+              <span className="font-title-md text-sm text-on-surface font-semibold truncate">
+                {language === "ar-eg" ? "اللغة" : "Language"}
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              {/* Egyptian Arabic Card */}
-              <div
+            {/* Segmented Pill Selector */}
+            <div className="bg-surface-container-lowest p-1 rounded-xl flex items-center gap-1 border border-white/5 shrink-0">
+              <button
+                type="button"
                 onClick={() => setLanguage("ar-eg")}
-                className={`relative flex flex-col gap-1.5 p-3 rounded-xl bg-surface-container-lowest cursor-pointer transition-all ${
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
                   language === "ar-eg"
-                    ? "border-2 border-primary-container shadow-[0_0_16px_-4px_rgba(0,245,160,0.35)]"
-                    : "border border-surface-container-highest opacity-70 hover:opacity-100"
+                    ? "bg-surface-container-high text-primary shadow-sm"
+                    : "text-on-surface-variant hover:text-on-surface"
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-lg">🇪🇬</span>
-                  {language === "ar-eg" && (
-                    <span className="w-2 h-2 rounded-full bg-primary-container shadow-[0_0_8px_rgba(0,245,160,0.8)]"></span>
-                  )}
-                </div>
-                <div className="flex flex-col">
-                  <span className="font-label-md text-sm text-on-surface font-semibold">العامية المصرية</span>
-                  <span className="font-label-sm text-[11px] text-primary-container truncate">اللهجة اليومية</span>
-                </div>
-              </div>
-
-              {/* English Card */}
-              <div
+                <span>🇪🇬</span>
+                <span>العامية</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setLanguage("en")}
-                className={`relative flex flex-col gap-1.5 p-3 rounded-xl bg-surface-container-lowest cursor-pointer transition-all ${
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
                   language === "en"
-                    ? "border-2 border-primary-container shadow-[0_0_16px_-4px_rgba(0,245,160,0.35)]"
-                    : "border border-surface-container-highest opacity-70 hover:opacity-100"
+                    ? "bg-surface-container-high text-primary shadow-sm"
+                    : "text-on-surface-variant hover:text-on-surface"
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-lg">🇺🇸</span>
-                  {language === "en" && (
-                    <span className="w-2 h-2 rounded-full bg-primary-container shadow-[0_0_8px_rgba(0,245,160,0.8)]"></span>
-                  )}
-                </div>
-                <div className="flex flex-col">
-                  <span className="font-label-md text-sm text-on-surface font-semibold">English</span>
-                  <span className="font-label-sm text-[11px] text-on-surface-variant truncate">Global FinTech</span>
-                </div>
-              </div>
+                <span>🇺🇸</span>
+                <span>English</span>
+              </button>
             </div>
           </div>
         </div>
@@ -507,9 +449,6 @@ export default function SettingsPage() {
                   <label className="font-label-md text-label-md text-secondary" htmlFor="input-sadqa">
                     {language === "ar-eg" ? "مستهدف الصدقة" : "Sadqa Goal"}
                   </label>
-                  <span className="px-1.5 py-0.2 rounded bg-secondary/15 text-secondary font-label-sm text-label-sm font-semibold">
-                    10% Standard
-                  </span>
                 </div>
                 <span className="material-symbols-outlined text-secondary text-[18px]">volunteer_activism</span>
               </div>
@@ -612,20 +551,7 @@ export default function SettingsPage() {
             </Link>
           </div>
 
-          {/* Goal Empty State if no goals */}
-          {state.goals.length === 0 && (
-            <div className="p-6 rounded-2xl bg-surface-container-low flex flex-col items-center justify-center text-center gap-2 border border-white/5">
-              <div className="w-12 h-12 rounded-2xl bg-surface-container-highest flex items-center justify-center text-primary-container">
-                <span className="material-symbols-outlined text-[26px]">savings</span>
-              </div>
-              <p className="font-title-md text-title-md text-on-surface font-semibold">
-                {t.dashboard.savingsGoalsTitle}
-              </p>
-              <p className="font-body-sm text-body-sm text-on-surface-variant max-w-sm">
-                {t.dashboard.noSavingsGoals}
-              </p>
-            </div>
-          )}
+
 
           {/* Goal Cards */}
           {state.goals.map((goal) => {

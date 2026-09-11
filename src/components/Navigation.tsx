@@ -7,7 +7,7 @@ import { useSession, signIn } from "next-auth/react";
 import { useTheme } from "@/lib/theme";
 import { useTranslation } from "@/lib/i18n/context";
 import { useCycles, useActiveCycle, useStore } from "@/lib/store";
-import { monthLabel, BudgetCycle, formatDate } from "@/lib/types";
+import { monthLabel, monthKey, BudgetCycle, formatDate } from "@/lib/types";
 import { ProfileModal } from "./ProfileModal";
 
 export function Navigation() {
@@ -38,7 +38,7 @@ export function Navigation() {
     ? monthLabel(activeCycle.month)
     : activeCycle?.mode === "custom"
     ? `${formatDate(activeCycle.startDate!)} – ${activeCycle.endDate ? formatDate(activeCycle.endDate) : "Ongoing"}`
-    : "September 2026";
+    : monthLabel(monthKey(new Date()));
 
   const isAddPage = pathname === "/add";
 
@@ -46,51 +46,51 @@ export function Navigation() {
     <>
       {/* Top Bar Header */}
       <header className="fixed top-0 inset-x-0 w-full z-50 pt-safe bg-surface/85 backdrop-blur-xl border-b border-white/5 shadow-[0_1px_12px_rgba(0,0,0,0.4)]">
-        <div className="h-16 px-4 max-w-2xl mx-auto flex items-center justify-between gap-3">
+        <div className="relative h-16 px-4 max-w-2xl mx-auto flex items-center justify-between gap-3">
           {/* Brand Left / Back button */}
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0 z-10">
             {isAddPage ? (
               <button
                 onClick={() => router.back()}
-                className="w-10 h-10 -ms-1 flex items-center justify-center rounded-full text-on-surface hover:bg-surface-container-high transition-colors"
+                className="w-8 h-8 sm:w-10 sm:h-10 -ms-1 flex items-center justify-center rounded-full text-on-surface hover:bg-surface-container-high transition-colors"
                 aria-label="Back"
               >
-                <span className="material-symbols-outlined text-[20px]">arrow_back_ios_new</span>
+                <span className="material-symbols-outlined text-[18px] sm:text-[20px]">arrow_back_ios_new</span>
               </button>
             ) : null}
 
-            <Link href="/" className="flex items-center gap-2.5 group">
+            <Link href="/" className="flex items-center gap-1.5 sm:gap-2 group shrink-0">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src="/masareef-logo.png"
                 alt="Masareef"
-                className="h-8 w-8 object-contain rounded-lg shadow-sm group-hover:scale-105 transition-transform"
+                className="h-7 w-7 sm:h-8 sm:w-8 object-contain rounded-lg shadow-sm group-hover:scale-105 transition-transform shrink-0"
               />
-              <span className="font-headline-sm text-headline-sm tracking-tight text-on-surface font-bold">
+              <span className="font-headline-sm text-headline-sm tracking-tight text-on-surface font-bold whitespace-nowrap">
                 {isAddPage ? (language === "ar-eg" ? "إضافة" : "Add") : "Masareef"}
               </span>
             </Link>
           </div>
 
-          {/* Center Cycle Selector */}
-          <div className="relative" ref={cycleMenuRef}>
+          {/* Dead-Center Cycle Selector */}
+          <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-auto" ref={cycleMenuRef}>
             <button
               onClick={() => setShowCycleMenu((prev) => !prev)}
-              className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-surface-container-high/90 text-on-surface hover:bg-surface-container-highest transition-all border border-white/5 active:scale-95 shadow-sm"
+              className="flex items-center gap-1 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full bg-surface-container-high/90 text-on-surface hover:bg-surface-container-highest transition-all border border-white/5 active:scale-95 shadow-sm"
               title="Select Budget Cycle"
             >
               <span className="w-1.5 h-1.5 rounded-full bg-primary-container animate-pulse shrink-0"></span>
-              <span className="font-label-sm text-label-sm text-on-surface font-semibold truncate max-w-[120px] sm:max-w-[160px]">
+              <span className="font-label-sm text-xs sm:text-label-sm text-on-surface font-semibold truncate max-w-[95px] sm:max-w-[160px]">
                 {activeLabel}
               </span>
-              <span className="material-symbols-outlined text-[16px] text-on-surface-variant">
+              <span className="material-symbols-outlined text-[15px] sm:text-[16px] text-on-surface-variant shrink-0">
                 keyboard_arrow_down
               </span>
             </button>
 
             {/* Cycle Dropdown Popover */}
             {showCycleMenu && (
-              <div className="absolute top-full mt-2 start-1/2 -translate-x-1/2 w-64 p-2 bg-surface-container-low border border-white/10 rounded-2xl shadow-2xl backdrop-blur-2xl z-50 flex flex-col gap-1 animate-in fade-in zoom-in-95 duration-150">
+              <div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 w-64 max-w-[calc(100vw-32px)] p-2 bg-surface-container-low border border-white/10 rounded-2xl shadow-2xl backdrop-blur-2xl z-50 flex flex-col gap-1 animate-in fade-in zoom-in-95 duration-150">
                 <div className="px-3 py-1 text-[11px] font-semibold text-on-surface-variant uppercase tracking-wider">
                   {language === "ar-eg" ? "الدورات المالية" : "Budget Cycles"}
                 </div>
@@ -136,7 +136,7 @@ export function Navigation() {
           </div>
 
           {/* Right Controls: Avatar */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 z-10 ms-auto">
             {/* Profile Avatar Button */}
             {status === "authenticated" ? (
               <button
