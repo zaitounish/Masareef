@@ -52,7 +52,7 @@ test("email link restores the destination, first expense and bill reservations r
     .click();
   let modal = page.getByRole("dialog");
   await modal.getByLabel("Income received").fill("2000");
-  await modal.getByLabel("Everyday spending budget").fill("1000");
+  await modal.getByLabel("Monthly spending budget").fill("1000");
   await modal.getByRole("button", { name: "Save budget" }).click();
   await expect(modal).toHaveCount(0);
   await page.getByRole("button", { name: "Add a commitment" }).click();

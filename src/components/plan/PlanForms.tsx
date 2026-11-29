@@ -140,10 +140,25 @@ export function BudgetForm({
       />
       <AmountField
         name="budget"
-        label={w("Everyday spending budget", "ميزانية الصرف اليومي")}
+        label={
+          mode === "monthly"
+            ? w("Monthly spending budget", "ميزانية المصاريف الشهرية")
+            : w("Cycle spending budget", "ميزانية مصاريف الفترة")
+        }
         value={cycle?.budget}
         allowZero
       />
+      <p className="muted">
+        {mode === "monthly"
+          ? w(
+              "Total budget for the whole month (your daily pace is calculated from this).",
+              "إجمالي ميزانية المصاريف للشهر كله (بنحسبلك منها حد الصرف اليومي).",
+            )
+          : w(
+              "Total budget for this whole payday cycle (your daily pace is calculated from this).",
+              "إجمالي ميزانية المصاريف للفترة كلها (بنحسبلك منها حد الصرف اليومي).",
+            )}
+      </p>
       <AmountField
         name="sadqa"
         label={w("Separate Sadqa target", "هدف الصدقة المنفصل")}

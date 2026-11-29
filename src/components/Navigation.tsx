@@ -8,6 +8,7 @@ import { useSession } from "next-auth/react";
 import { useTranslation } from "@/lib/i18n/context";
 import { Brand, Icon, type IconName } from "@/components/ui/Daftar";
 import { countPendingBankMessages } from "@/lib/bank-pending";
+import { confirmLedgerCurrency } from "@/lib/account-actions";
 import { useStore } from "@/lib/store";
 
 const items: { href: string; icon: IconName; en: string; ar: string }[] = [
@@ -38,7 +39,9 @@ export function Navigation({ children }: { children: ReactNode }) {
   const path = usePathname();
   const { isRTL: ar } = useTranslation();
   const { data: session } = useSession();
-  const { userId, revision } = useStore();
+  const { overview, mutate, userId, revision } = useStore();
+  const [confirmingCurrency, setConfirmingCurrency] = useState(false);
+  const [currencyError, setCurrencyError] = useState("");
   const isAuth = path?.startsWith("/auth") || path === "/offline";
   const isPending = path === "/pending" || path.startsWith("/pending/");
   const currentItem =
@@ -187,6 +190,67 @@ export function Navigation({ children }: { children: ReactNode }) {
           </Link>
         </div>
         <div id="main-content" tabIndex={-1}>
+          {overview &&
+            !overview.currencyConfirmed &&
+            path !== "/settings" && (
+              <section className="notice currency-banner" role="status">
+                <p>
+                  {ar ? (
+                    <>
+                      أكّد إن عملة دفترك الحالية هي{" "}
+                      <bdi>{overview.currency}</bdi> عشان تقدر تحفظ الميزانيات
+                      والمعاملات.
+                    </>
+                  ) : (
+                    <>
+                      Confirm your ledger currency (
+                      <bdi>{overview.currency}</bdi>) once to enable saving
+                      budgets and entries.
+                    </>
+                  )}
+                </p>
+                {currencyError && (
+                  <p className="error-message" role="alert">
+                    {currencyError}
+                  </p>
+                )}
+                <div className="row">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={confirmingCurrency}
+                    onClick={async () => {
+                      setConfirmingCurrency(true);
+                      setCurrencyError("");
+                      try {
+                        await mutate((ledger) =>
+                          confirmLedgerCurrency(overview.currency, ledger),
+                        );
+                      } catch {
+                        setCurrencyError(
+                          ar
+                            ? "مقدرناش نأكد العملة. جرّب تاني."
+                            : "Could not confirm currency. Please try again.",
+                        );
+                      } finally {
+                        setConfirmingCurrency(false);
+                      }
+                    }}
+                  >
+                    {confirmingCurrency
+                      ? ar
+                        ? "بنأكد…"
+                        : "Confirming…"
+                      : ar
+                        ? `أكّد العملة (${overview.currency})`
+                        : `Confirm ${overview.currency}`}
+                  </button>
+                  <Link className="text-action" href="/settings#currency">
+                    {ar ? "مراجعة في حسابي" : "Review in Account"}
+                  </Link>
+                </div>
+              </section>
+            )}
           {children}
         </div>
       </div>

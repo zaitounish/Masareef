@@ -683,6 +683,12 @@ legend {
   border-inline-start-color: var(--danger);
   background: var(--danger-soft);
 }
+.currency-banner {
+  width: min(calc(100% - 2rem), calc(1070px - clamp(2rem, 8vw, 6.6rem)));
+  margin: 1rem auto 0;
+  display: grid;
+  gap: 0.65rem;
+}
 @keyframes dialog-in {
   from {
     opacity: 0;
