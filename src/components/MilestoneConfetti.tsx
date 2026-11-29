@@ -1,92 +1,84 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { useStore } from "@/lib/store";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import type { SavingsGoal } from "@/lib/types";
+import { useTranslation } from "@/lib/i18n/context";
+import { useWords } from "./LedgerForm";
 
-const MILESTONES = [50, 75, 100] as const;
+const Confetti = lazy(() => import("react-confetti"));
+const levels = [50, 75, 100];
 
-// ── SSR-safe Confetti wrapper ────────────────────────────────────────────────
-// react-confetti uses `window` directly, so we must never import it at the
-// module level. This component dynamic-imports it only after mounting on the client.
-function ConfettiCanvas({ active }: { active: boolean }) {
-  const [ConfettiComponent, setConfetti] = useState<React.ComponentType<{
+export function MilestoneConfetti({ goals }: { goals: SavingsGoal[] }) {
+  const w = useWords();
+  const { isRTL: ar } = useTranslation();
+  const last = useRef<Map<string, number> | null>(null);
+  const [milestone, setMilestone] = useState<{
+    name: string;
+    level: number;
+    animate: boolean;
     width: number;
-    height: number;
-    recycle: boolean;
-    numberOfPieces: number;
-    gravity: number;
-    colors: string[];
-  }> | null>(null);
-
-  const [dims, setDims] = useState({ w: 0, h: 0 });
-
+  } | null>(null);
   useEffect(() => {
-    if (!active) return;
-    import("react-confetti").then((mod) => {
-      setConfetti(() => mod.default);
-    });
-    const update = () => setDims({ w: window.innerWidth, h: window.innerHeight });
-    update();
-    window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
-  }, [active]);
-
-  if (!ConfettiComponent || dims.w === 0) return null;
-
+    const previous = last.current;
+    const next = new Map(
+      goals.map((goal) => [
+        goal.id,
+        goal.targetAmount > 0
+          ? (goal.currentAmount * 100) / goal.targetAmount
+          : 0,
+      ]),
+    );
+    last.current = next;
+    if (!previous) return;
+    const goal = goals.find(
+      (g) =>
+        previous.has(g.id) &&
+        levels.some(
+          (level) => previous.get(g.id)! < level && next.get(g.id)! >= level,
+        ),
+    );
+    if (!goal) return;
+    const level = levels.filter((value) => next.get(goal.id)! >= value).at(-1)!;
+    const announce = window.setTimeout(
+      () =>
+        setMilestone({
+          name: goal.title,
+          level,
+          animate: !window.matchMedia("(prefers-reduced-motion: reduce)")
+            .matches,
+          width: Math.min(window.innerWidth - 64, 400),
+        }),
+      0,
+    );
+    return () => {
+      clearTimeout(announce);
+    };
+  }, [goals]);
+  useEffect(() => {
+    if (!milestone) return;
+    const clear = window.setTimeout(() => setMilestone(null), 4200);
+    return () => clearTimeout(clear);
+  }, [milestone]);
+  if (!milestone) return null;
   return (
-    <ConfettiComponent
-      width={dims.w}
-      height={dims.h}
-      recycle={false}
-      numberOfPieces={400}
-      gravity={0.25}
-      colors={["#c0c1ff", "#4fdbc8", "#ffb783", "#fbbf24", "#ffb4ab"]}
-    />
+    <div className="milestone-notice notice" role="status">
+      {milestone.animate && (
+        <div aria-hidden="true">
+          <Suspense fallback={null}>
+            <Confetti
+              width={milestone.width}
+              height={95}
+              numberOfPieces={32}
+              recycle={false}
+              gravity={0.13}
+              colors={["#254B8D", "#90764B", "#588087"]}
+            />
+          </Suspense>
+        </div>
+      )}
+      <bdi>{milestone.name}</bdi> ·{" "}
+      {new Intl.NumberFormat(ar ? "ar-EG" : "en").format(milestone.level)}%{" "}
+      {w("saved", "اتحوّش")}
+    </div>
   );
-}
-
-export function MilestoneConfetti() {
-  const { state } = useStore();
-  const [celebrated, setCelebrated] = useState<Record<string, number[]>>({});
-  const [bursting, setBursting] = useState(false);
-  const celebratedRef = React.useRef(celebrated);
-
-  React.useEffect(() => {
-    celebratedRef.current = celebrated;
-  }, [celebrated]);
-
-  // Detect fresh milestones in a useEffect so we never call setState during render.
-  useEffect(() => {
-    if (bursting) return; // already bursting; wait for it to clear
-    const fresh = state.goals.flatMap((goal) => {
-      if (!goal.targetAmount || goal.targetAmount <= 0) return [];
-      const percent = (goal.currentAmount / goal.targetAmount) * 100;
-      const seen = celebratedRef.current[goal.id] ?? [];
-      return MILESTONES.filter((m) => percent >= m && !seen.includes(m)).map(
-        (m) => ({ id: goal.id, milestone: m })
-      );
-    });
-
-    if (fresh.length === 0) return;
-
-    setCelebrated((prev) => {
-      const next: Record<string, number[]> = { ...prev };
-      for (const f of fresh) {
-        const list = next[f.id] ?? [];
-        next[f.id] = [...list, f.milestone];
-      }
-      return next;
-    });
-    setBursting(true);
-  }, [state.goals, bursting]);
-
-  useEffect(() => {
-    if (!bursting) return;
-    const t = setTimeout(() => setBursting(false), 3500);
-    return () => clearTimeout(t);
-  }, [bursting]);
-
-  if (!bursting) return null;
-
-  return <ConfettiCanvas active={bursting} />;
 }

@@ -1,955 +1,517 @@
 "use client";
 
-import React, { useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import {
-  useStore,
-  useInstallments,
-  useRecurringExpenses,
-  useGameyas,
-  useCommitmentSummary,
-} from "@/lib/store";
-import { formatAmount } from "@/lib/types";
+  Dialog,
+  displayDate,
+  Icon,
+  Money,
+  PageHeading,
+  SectionHeading,
+} from "@/components/ui/Daftar";
+import {
+  cycleLabel as formatCycleLabel,
+  LoadingRows,
+  SyncError,
+} from "@/components/ui/LedgerViews";
+import {
+  BudgetForm,
+  DepositForm,
+  GoalForm,
+  ScheduleForm,
+} from "@/components/plan/PlanForms";
+import { PaymentSchedule } from "@/components/plan/PaymentSchedule";
+import { LedgerForm, useWords } from "@/components/LedgerForm";
+import {
+  deleteGameya,
+  deleteGoal,
+  deleteInstallment,
+  deleteRecurringExpense,
+  payOccurrence,
+  receiveGameya,
+} from "@/lib/actions";
+import { cairoDate } from "@/lib/finance";
+import { useStore } from "@/lib/store";
 import { useTranslation } from "@/lib/i18n/context";
+import type { BudgetCycle, SavingsGoal, Occurrence } from "@/lib/types";
+import { MilestoneConfetti } from "@/components/MilestoneConfetti";
+import "../account-plan.css";
 
-export default function CommitmentsPage() {
+type Panel =
+  | { type: "budget"; cycle?: BudgetCycle | null }
+  | { type: "schedule" }
+  | { type: "goal"; goal?: SavingsGoal }
+  | { type: "deposit"; goal: SavingsGoal }
+  | { type: "pay"; item: Occurrence }
+  | { type: "receive"; id: string; name: string; amount: number }
+  | {
+      type: "remove";
+      kind: "gameya" | "installment" | "recurring" | "goal";
+      id: string;
+      name: string;
+    };
+
+export default function PlanPage() {
+  const { overview, error, refresh, mutate } = useStore();
+  const { isRTL: ar } = useTranslation();
+  const w = useWords();
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const close = () => setPanel(null);
+  const dateLabel = (day: string) =>
+    displayDate(day, ar, { dateStyle: "medium" });
+  const title = w("Plan", "الخطة");
+  if (!overview)
+    return (
+      <main className="page">
+        <PageHeading title={title} />
+        {error ? <SyncError retry={refresh} /> : <LoadingRows />}
+      </main>
+    );
   const {
-    state,
-    createInstallment,
-    payInstallment,
-    deleteInstallment,
-    createRecurringExpense,
-    payRecurringExpense,
-    deleteRecurringExpense,
-    createGameya,
-    payGameyaShare,
-    deleteGameya,
-  } = useStore();
-
-  const installments = useInstallments();
-  const recurring = useRecurringExpenses();
-  const gameyas = useGameyas();
-  const summary = useCommitmentSummary();
-  const { t, language } = useTranslation();
-
-  const [activeTab, setActiveTab] = useState<"installments" | "recurring" | "gameya">("installments");
-
-  // Modal States
-  const [showInstallmentModal, setShowInstallmentModal] = useState(false);
-  const [showRecurringModal, setShowRecurringModal] = useState(false);
-  const [showGameyaModal, setShowGameyaModal] = useState(false);
-
-  // Form states - Installment
-  const [instName, setInstName] = useState("");
-  const [instTotal, setInstTotal] = useState("");
-  const [instMonthly, setInstMonthly] = useState("");
-  const [instMonths, setInstMonths] = useState("");
-  const [instDueDay, setInstDueDay] = useState("1");
-  const [instProvider, setInstProvider] = useState("");
-  const [instCategory, setInstCategory] = useState("Lifestyle");
-  const [instNotes, setInstNotes] = useState("");
-
-  // Form states - Recurring
-  const [recName, setRecName] = useState("");
-  const [recAmount, setRecAmount] = useState("");
-  const [recCycle, setRecCycle] = useState("monthly");
-  const [recDueDay, setRecDueDay] = useState("1");
-  const [recCategory, setRecCategory] = useState("Lifestyle");
-
-  // Form states - Gam'eya
-  const [gamName, setGamName] = useState("");
-  const [gamShare, setGamShare] = useState("");
-  const [gamMonths, setGamMonths] = useState("");
-  const [gamPayoutMonth, setGamPayoutMonth] = useState("1");
-  const [gamPayoutAmount, setGamPayoutAmount] = useState("");
-
-  const [payingId, setPayingId] = useState<string | null>(null);
-
-  // Handle auto-calculating monthly if total and months are entered
-  const handleInstTotalChange = (val: string) => {
-    setInstTotal(val);
-    const tot = parseFloat(val);
-    const m = parseFloat(instMonths);
-    if (tot > 0 && m > 0) {
-      setInstMonthly(String(Math.round(tot / m)));
+    activeCycle: active,
+    totals,
+    currency,
+    goals,
+    installments,
+    recurringExpenses,
+    gameyas,
+  } = overview;
+  const cycleLabel = (c: BudgetCycle) => formatCycleLabel(c, ar);
+  const accountMoney = (amount: number) => (
+    <Money amount={amount} currency={currency} />
+  );
+  const titleFor = (p: Panel) => {
+    switch (p.type) {
+      case "budget":
+        return p.cycle
+          ? w("Edit budget", "تعديل الميزانية")
+          : w("Set up a budget", "حدّد الميزانية");
+      case "schedule":
+        return w("Add a commitment", "إضافة التزام");
+      case "goal":
+        return p.goal
+          ? w("Edit savings goal", "تعديل هدف التحويش")
+          : w("New savings goal", "هدف تحويش جديد");
+      case "deposit":
+        return w("Add to savings", "زوّد تحويشك");
+      case "pay":
+        return w("Confirm payment", "تأكيد الدفعة");
+      case "receive":
+        return w("Receive gam'eya payout", "تسجيل قبض الجمعية");
+      case "remove":
+        return w("Remove from plan?", "تشيله من الخطة؟");
     }
   };
-
-  const handleInstMonthsChange = (val: string) => {
-    setInstMonths(val);
-    const m = parseFloat(val);
-    const tot = parseFloat(instTotal);
-    if (tot > 0 && m > 0) {
-      setInstMonthly(String(Math.round(tot / m)));
-    }
-  };
-
-  const handleCreateInstallment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const tot = parseFloat(instTotal);
-    const mon = parseFloat(instMonthly);
-    const mths = parseInt(instMonths, 10);
-    const due = parseInt(instDueDay, 10) || 1;
-    if (!instName.trim() || !tot || !mon || !mths) return;
-
-    await createInstallment({
-      name: instName.trim(),
-      totalAmount: tot,
-      monthlyAmount: mon,
-      totalMonths: mths,
-      dueDay: due,
-      provider: instProvider.trim() || undefined,
-      category: instCategory || "Lifestyle",
-      notes: instNotes.trim() || undefined,
-    });
-
-    setInstName("");
-    setInstTotal("");
-    setInstMonthly("");
-    setInstMonths("");
-    setInstProvider("");
-    setInstNotes("");
-    setShowInstallmentModal(false);
-  };
-
-  const handleCreateRecurring = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const amt = parseFloat(recAmount);
-    const due = parseInt(recDueDay, 10) || 1;
-    if (!recName.trim() || !amt) return;
-
-    await createRecurringExpense({
-      name: recName.trim(),
-      amount: amt,
-      billingCycle: recCycle,
-      dueDay: due,
-      category: recCategory || "Lifestyle",
-    });
-
-    setRecName("");
-    setRecAmount("");
-    setShowRecurringModal(false);
-  };
-
-  const handleCreateGameya = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const share = parseFloat(gamShare);
-    const mths = parseInt(gamMonths, 10);
-    const pMonth = parseInt(gamPayoutMonth, 10);
-    const pAmount = parseFloat(gamPayoutAmount);
-    if (!gamName.trim() || !share || !mths || !pMonth || !pAmount) return;
-
-    await createGameya({
-      name: gamName.trim(),
-      monthlyShare: share,
-      totalMonths: mths,
-      payoutMonth: pMonth,
-      payoutAmount: pAmount,
-    });
-
-    setGamName("");
-    setGamShare("");
-    setGamMonths("");
-    setGamPayoutAmount("");
-    setShowGameyaModal(false);
-  };
-
-  const handlePayInstallment = async (id: string) => {
-    setPayingId(id);
-    await payInstallment(id);
-    setPayingId(null);
-  };
-
-  const handlePayRecurring = async (id: string) => {
-    setPayingId(id);
-    await payRecurringExpense(id);
-    setPayingId(null);
-  };
-
-  const handlePayGameya = async (id: string) => {
-    setPayingId(id);
-    await payGameyaShare(id);
-    setPayingId(null);
-  };
-
-  const now = new Date();
-  const currentMonthNum = now.getMonth();
-  const currentYearNum = now.getFullYear();
-  const isPaidThisMonth = (iso?: string | null) => {
-    if (!iso) return false;
-    const d = new Date(iso);
-    return d.getFullYear() === currentYearNum && d.getMonth() === currentMonthNum;
-  };
-
   return (
-    <main className="flex-1 w-full max-w-2xl mx-auto flex flex-col gap-4 px-4 pt-20 pb-32">
-      {/* Header */}
-      <section className="flex items-center justify-between">
+    <main className="page plan-page">
+      <MilestoneConfetti goals={goals} />
+      <PageHeading
+        title={title}
+        detail={
+          active
+            ? cycleLabel(active)
+            : w(
+                "Budgets, commitments and savings",
+                "الميزانية والالتزامات والتحويش",
+              )
+        }
+        action={
+          <button
+            className="btn btn-primary"
+            onClick={() => setPanel({ type: "schedule" })}
+          >
+            <Icon name="plus" />
+            {w("Add a commitment", "إضافة التزام")}
+          </button>
+        }
+      />
+      {!overview.currencyLocked && (
+        <p className="section-note">
+          {w("Ledger currency", "عملة الدفتر")} · <bdi>{currency}</bdi>{" "}
+          <Link className="text-action" href="/settings#currency">
+            {w("Change currency", "غيّر العملة")}
+          </Link>
+        </p>
+      )}
+      {error && (
+        <div className="notice" role="status">
+          {w("Showing your last confirmed plan.", "دي آخر خطة اتأكد حفظها.")}{" "}
+          <button className="text-action" onClick={refresh}>
+            {w("Retry", "حاول تاني")}
+          </button>
+        </div>
+      )}
+      <nav
+        aria-label={w("Plan sections", "أقسام الخطة")}
+        className="local-links"
+      >
+        <a href="#payments">{w("Payments", "الدفعات")}</a>
+        <a href="#budget">{w("Budget", "الميزانية")}</a>
+        <a href="#goals">{w("Savings goals", "أهداف التحويش")}</a>
+      </nav>
+      <div className="plan-columns">
         <div>
-          <h1 className="font-headline-sm text-headline-sm text-on-surface font-semibold">
-            {t.commitments.title}
-          </h1>
-          <p className="font-body-sm text-body-sm text-on-surface-variant mt-0.5">
-            {t.commitments.subtitle}
-          </p>
-        </div>
-        <Link
-          href="/master-sheet"
-          className="px-3 py-1.5 rounded-full bg-surface-container-high hover:bg-surface-bright text-primary font-label-sm text-label-sm border border-white/5 transition-colors flex items-center gap-1 shrink-0"
-        >
-          <span className="material-symbols-outlined text-[16px]">analytics</span>
-          <span>{language === "ar-eg" ? "التقرير الشامل" : "Master Sheet"}</span>
-        </Link>
-      </section>
-
-      {/* Summary Bento Cards */}
-      <section className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="rounded-2xl bg-surface-container p-4 flex flex-col justify-between h-28 relative overflow-hidden border border-white/5 shadow-md">
-          <div className="absolute -right-4 -top-4 w-24 h-24 bg-primary-container/10 rounded-full blur-xl pointer-events-none"></div>
-          <div className="flex items-center gap-1.5 text-primary-container">
-            <span className="material-symbols-outlined text-[18px]">credit_card</span>
-            <h3 className="font-label-sm text-label-sm font-semibold uppercase tracking-wider">
-              {t.commitments.summaryTotalMonthly}
-            </h3>
-          </div>
-          <div>
-            <span className="font-tabular-balance text-headline-sm font-bold text-on-surface">
-              {formatAmount(summary.totalMonthly)}{" "}
-              <span className="text-sm font-normal text-on-surface-variant font-tabular-item">{state.currency}</span>
-            </span>
-          </div>
-        </div>
-
-        <div className="rounded-2xl bg-surface-container p-4 flex flex-col justify-between h-28 border border-white/5 shadow-md">
-          <span className="font-label-sm text-label-sm font-semibold text-on-surface-variant uppercase">
-            {t.commitments.summaryInstallments}
-          </span>
-          <div>
-            <span className="font-tabular-balance text-headline-sm font-bold text-secondary">
-              {formatAmount(summary.installmentsMonthly)}{" "}
-              <span className="text-sm font-normal text-on-surface-variant font-tabular-item">{state.currency}</span>
-            </span>
-          </div>
-        </div>
-
-        <div className="rounded-2xl bg-surface-container p-4 flex flex-col justify-between h-28 border border-white/5 shadow-md">
-          <span className="font-label-sm text-label-sm font-semibold text-on-surface-variant uppercase">
-            {t.commitments.summaryBills}
-          </span>
-          <div>
-            <span className="font-tabular-balance text-headline-sm font-bold text-tertiary">
-              {formatAmount(summary.recurringMonthly)}{" "}
-              <span className="text-sm font-normal text-on-surface-variant font-tabular-item">{state.currency}</span>
-            </span>
-          </div>
-        </div>
-      </section>
-
-      {/* Tab Navigation */}
-      <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-1 border-b border-white/5">
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-          <button
-            onClick={() => setActiveTab("installments")}
-            className={`px-3 py-1.5 rounded-full font-label-sm text-label-sm font-semibold transition-all shrink-0 ${
-              activeTab === "installments"
-                ? "bg-primary-container text-on-primary-container shadow-[0_0_12px_rgba(0,245,160,0.3)]"
-                : "text-on-surface-variant hover:text-on-surface bg-surface-container-low"
-            }`}
-          >
-            {t.commitments.tabInstallments} ({installments.length})
-          </button>
-          <button
-            onClick={() => setActiveTab("recurring")}
-            className={`px-3 py-1.5 rounded-full font-label-sm text-label-sm font-semibold transition-all shrink-0 ${
-              activeTab === "recurring"
-                ? "bg-primary-container text-on-primary-container shadow-[0_0_12px_rgba(0,245,160,0.3)]"
-                : "text-on-surface-variant hover:text-on-surface bg-surface-container-low"
-            }`}
-          >
-            {t.commitments.tabRecurring} ({recurring.length})
-          </button>
-          <button
-            onClick={() => setActiveTab("gameya")}
-            className={`px-3 py-1.5 rounded-full font-label-sm text-label-sm font-semibold transition-all shrink-0 ${
-              activeTab === "gameya"
-                ? "bg-primary-container text-on-primary-container shadow-[0_0_12px_rgba(0,245,160,0.3)]"
-                : "text-on-surface-variant hover:text-on-surface bg-surface-container-low"
-            }`}
-          >
-            {t.commitments.tabGameya} ({gameyas.length})
-          </button>
-        </div>
-
-        {/* Add Button for Active Tab */}
-        {activeTab === "installments" && (
-          <button
-            onClick={() => setShowInstallmentModal(true)}
-            className="self-start sm:self-auto flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-secondary text-on-secondary font-label-sm text-label-sm font-bold hover:brightness-110 active:scale-95 transition-all shadow-md shrink-0"
-          >
-            <span className="material-symbols-outlined text-[16px]">add</span>
-            <span>{t.commitments.addInstallment}</span>
-          </button>
-        )}
-        {activeTab === "recurring" && (
-          <button
-            onClick={() => setShowRecurringModal(true)}
-            className="self-start sm:self-auto flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-secondary text-on-secondary font-label-sm text-label-sm font-bold hover:brightness-110 active:scale-95 transition-all shadow-md shrink-0"
-          >
-            <span className="material-symbols-outlined text-[16px]">add</span>
-            <span>{t.commitments.addRecurring}</span>
-          </button>
-        )}
-        {activeTab === "gameya" && (
-          <button
-            onClick={() => setShowGameyaModal(true)}
-            className="self-start sm:self-auto flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-secondary text-on-secondary font-label-sm text-label-sm font-bold hover:brightness-110 active:scale-95 transition-all shadow-md shrink-0"
-          >
-            <span className="material-symbols-outlined text-[16px]">add</span>
-            <span>{t.commitments.addGameya}</span>
-          </button>
-        )}
-      </section>
-
-      {/* Tab 1: Installments (الأقساط) */}
-      {activeTab === "installments" && (
-        <section className="flex flex-col gap-4">
-          {installments.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-3 py-16 text-center glass-card rounded-2xl p-6">
-              <span className="material-symbols-outlined text-[48px] text-on-surface-variant/40">
-                credit_score
-              </span>
-              <p className="font-title-md text-title-md text-on-surface">
-                {t.commitments.noInstallments}
-              </p>
-              <button
-                onClick={() => setShowInstallmentModal(true)}
-                className="mt-2 px-5 py-2.5 rounded-full bg-primary text-on-primary font-label-caps text-label-caps font-bold hover:brightness-110 transition-all"
-              >
-                {t.commitments.addInstallment}
-              </button>
-            </div>
-          ) : (
-            installments.map((inst) => {
-              const percent = Math.min(100, Math.round((inst.paidMonths / inst.totalMonths) * 100));
-              const remainingMonths = Math.max(0, inst.totalMonths - inst.paidMonths);
-              const remainingAmount = Math.max(0, inst.totalAmount - inst.paidMonths * inst.monthlyAmount);
-              const paidThisM = isPaidThisMonth(inst.lastPaidDate);
-              const isCompleted = inst.status === "completed" || inst.paidMonths >= inst.totalMonths;
-
-              return (
-                <div
-                  key={inst.id}
-                  className={`glass-card rounded-2xl p-5 flex flex-col gap-3 transition-all ${
-                    isCompleted ? "opacity-75 border-secondary/30" : ""
-                  }`}
-                >
-                  <div className="flex items-start justify-between">
+          <section id="payments" className="section">
+            <SectionHeading title={w("Payment schedule", "مواعيد الدفعات")} />
+            <PaymentSchedule
+              dateLabel={dateLabel}
+              onPay={(item) => setPanel({ type: "pay", item })}
+            />
+            <details className="plan-details">
+              <summary>
+                {w("Manage commitments", "إدارة الالتزامات")}{" "}
+                <span>
+                  {new Intl.NumberFormat(ar ? "ar-EG" : "en").format(
+                    installments.length +
+                      recurringExpenses.length +
+                      gameyas.length,
+                  )}
+                </span>
+              </summary>
+              <ul className="account-list">
+                {[
+                  ...installments.map((i) => ({
+                    id: i.id,
+                    name: i.name,
+                    kind: "installment" as const,
+                    label: w("Installment", "قسط"),
+                  })),
+                  ...recurringExpenses.map((i) => ({
+                    id: i.id,
+                    name: i.name,
+                    kind: "recurring" as const,
+                    label: w("Recurring bill", "فاتورة متكررة"),
+                  })),
+                  ...gameyas.map((i) => ({
+                    id: i.id,
+                    name: i.name,
+                    kind: "gameya" as const,
+                    label: w("Gam'eya", "جمعية"),
+                  })),
+                ].map((i) => (
+                  <li className="account-line" key={i.kind + i.id}>
                     <div>
-                      <div className="flex items-center gap-2">
-                        <h4 className="font-title-md text-title-md text-on-surface font-semibold">
-                          {inst.name}
-                        </h4>
-                        {inst.provider && (
-                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-primary/20 text-primary font-medium">
-                            {inst.provider}
-                          </span>
-                        )}
-                        {isCompleted && (
-                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-secondary/20 text-secondary font-bold">
-                            {t.commitments.completedBadge}
-                          </span>
-                        )}
+                      <strong>
+                        <bdi>{i.name}</bdi>
+                      </strong>
+                      <small>{i.label}</small>
+                    </div>
+                    <button
+                      className="text-action"
+                      onClick={() => setPanel({ type: "remove", ...i })}
+                    >
+                      {w("Remove", "إزالة")}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+            {gameyas.length > 0 && (
+              <div className="section">
+                <h3>{w("Gam'eya payouts", "قبض الجمعيات")}</h3>
+                <ul className="account-list">
+                  {gameyas.map((g) => (
+                    <li key={g.id} className="account-line">
+                      <div>
+                        <strong>
+                          <bdi>{g.name}</bdi>
+                        </strong>
+                        <small>
+                          {w("Turn", "الدور")}{" "}
+                          {new Intl.NumberFormat(ar ? "ar-EG" : "en").format(
+                            g.payoutMonth,
+                          )}{" "}
+                          · {accountMoney(g.payoutAmount)}
+                        </small>
                       </div>
-                      <p className="text-[13px] text-on-surface-variant mt-0.5">
-                        {t.commitments.installmentProgress
-                          .replace("{paid}", String(inst.paidMonths))
-                          .replace("{total}", String(inst.totalMonths))}{" "}
-                        ·{" "}
-                        <span className="text-secondary font-semibold">
-                          {formatAmount(inst.monthlyAmount)} {state.currency} / شهر
+                      {g.isReceived ? (
+                        <span className="badge badge-good">
+                          {w("Received", "اتقبضت")}
                         </span>
-                      </p>
-                    </div>
-
-                    <button
-                      onClick={() => deleteInstallment(inst.id)}
-                      className="text-on-surface-variant/40 hover:text-error transition-colors p-1"
-                      title={t.common.delete}
-                    >
-                      <span className="material-symbols-outlined text-[20px]">delete</span>
-                    </button>
-                  </div>
-
-                  {/* Progress Bar */}
-                  <div className="flex flex-col gap-1.5">
-                    <div className="flex justify-between text-[12px] text-on-surface-variant font-medium">
-                      <span>{percent}% سددت</span>
-                      <span>
-                        {remainingMonths > 0
-                          ? t.commitments.installmentRemainingMonths
-                              .replace("{months}", String(remainingMonths))
-                              .replace("{amount}", formatAmount(remainingAmount))
-                          : "تم السداد بالكامل 🎉"}
-                      </span>
-                    </div>
-                    <div className="w-full h-2.5 rounded-full bg-surface-container-high overflow-hidden">
-                      <div
-                        className="h-full rounded-full transition-all duration-500 bg-gradient-to-r from-primary to-secondary"
-                        style={{ width: `${percent}%` }}
-                      ></div>
-                    </div>
-                  </div>
-
-                  {/* Footer & Pay Action */}
-                  <div className="flex items-center justify-between pt-2 border-t border-outline-variant/20 mt-1">
-                    <div className="flex items-center gap-1.5 text-[12px] text-on-surface-variant">
-                      <span className="material-symbols-outlined text-[16px]">calendar_today</span>
-                      <span>
-                        {t.commitments.installmentDueDay.replace("{day}", String(inst.dueDay))}
-                      </span>
-                    </div>
-
-                    {!isCompleted && (
-                      <button
-                        onClick={() => handlePayInstallment(inst.id)}
-                        disabled={payingId === inst.id || paidThisM}
-                        className={`flex items-center gap-1.5 px-4 py-1.5 rounded-full font-label-caps text-label-caps font-bold transition-all ${
-                          paidThisM
-                            ? "bg-secondary/20 text-secondary cursor-default"
-                            : "bg-primary text-on-primary hover:brightness-110 active:scale-95 shadow-md"
-                        }`}
-                      >
-                        <span className="material-symbols-outlined text-[16px]">
-                          {paidThisM ? "check_circle" : "check"}
-                        </span>
-                        {payingId === inst.id
-                          ? t.common.loading
-                          : paidThisM
-                          ? t.dashboard.paidBadge
-                          : t.commitments.payMonthAction}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </section>
-      )}
-
-      {/* Tab 2: Recurring Expenses (فواتير واشتراكات) */}
-      {activeTab === "recurring" && (
-        <section className="flex flex-col gap-4">
-          {recurring.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-3 py-16 text-center glass-card rounded-2xl p-6">
-              <span className="material-symbols-outlined text-[48px] text-on-surface-variant/40">
-                receipt
-              </span>
-              <p className="font-title-md text-title-md text-on-surface">
-                {t.commitments.noRecurring}
-              </p>
-              <button
-                onClick={() => setShowRecurringModal(true)}
-                className="mt-2 px-5 py-2.5 rounded-full bg-primary text-on-primary font-label-caps text-label-caps font-bold hover:brightness-110 transition-all"
-              >
-                {t.commitments.addRecurring}
-              </button>
-            </div>
-          ) : (
-            recurring.map((rec) => {
-              const paidThisM = isPaidThisMonth(rec.lastPaidDate);
-
-              return (
-                <div
-                  key={rec.id}
-                  className="glass-card rounded-2xl p-5 flex items-center justify-between gap-4"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-tertiary/20 flex items-center justify-center text-tertiary flex-shrink-0">
-                      <span className="material-symbols-outlined text-[22px]">receipt_long</span>
-                    </div>
-                    <div>
-                      <h4 className="font-title-md text-[16px] text-on-surface font-semibold">
-                        {rec.name}
-                      </h4>
-                      <p className="text-[12px] text-on-surface-variant">
-                        {formatAmount(rec.amount)} {state.currency} ·{" "}
-                        {rec.billingCycle === "yearly"
-                          ? t.commitments.recurringCycleYearly
-                          : rec.billingCycle === "weekly"
-                          ? t.commitments.recurringCycleWeekly
-                          : t.commitments.recurringCycleMonthly}{" "}
-                        · {t.commitments.recurringDueAlert.replace("{day}", String(rec.dueDay))}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    <button
-                      onClick={() => handlePayRecurring(rec.id)}
-                      disabled={payingId === rec.id || paidThisM}
-                      className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full font-label-caps text-label-caps font-bold transition-all ${
-                        paidThisM
-                          ? "bg-secondary/20 text-secondary cursor-default"
-                          : "bg-primary text-on-primary hover:brightness-110 active:scale-95 shadow-md"
-                      }`}
-                    >
-                      <span className="material-symbols-outlined text-[16px]">
-                        {paidThisM ? "check_circle" : "check"}
-                      </span>
-                      {paidThisM ? t.dashboard.paidBadge : t.commitments.payBillAction}
-                    </button>
-
-                    <button
-                      onClick={() => deleteRecurringExpense(rec.id)}
-                      className="text-on-surface-variant/40 hover:text-error transition-colors p-1"
-                      title={t.common.delete}
-                    >
-                      <span className="material-symbols-outlined text-[18px]">delete</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </section>
-      )}
-
-      {/* Tab 3: Gam'eyas (الجمعيات المصرية) */}
-      {activeTab === "gameya" && (
-        <section className="flex flex-col gap-4">
-          {gameyas.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-3 py-16 text-center glass-card rounded-2xl p-6">
-              <span className="material-symbols-outlined text-[48px] text-on-surface-variant/40">
-                diversity_3
-              </span>
-              <p className="font-title-md text-title-md text-on-surface">
-                {t.commitments.noGameya}
-              </p>
-              <button
-                onClick={() => setShowGameyaModal(true)}
-                className="mt-2 px-5 py-2.5 rounded-full bg-primary text-on-primary font-label-caps text-label-caps font-bold hover:brightness-110 transition-all"
-              >
-                {t.commitments.addGameya}
-              </button>
-            </div>
-          ) : (
-            gameyas.map((gam) => {
-              const paidThisM = isPaidThisMonth(gam.lastPaidDate);
-              const percent = Math.min(100, Math.round((gam.paidMonths / gam.totalMonths) * 100));
-
-              return (
-                <div key={gam.id} className="glass-card rounded-2xl p-5 flex flex-col gap-3">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h4 className="font-title-md text-title-md text-on-surface font-semibold">
-                          {gam.name}
-                        </h4>
-                        <span
-                          className={`text-[11px] px-2 py-0.5 rounded-full font-bold ${
-                            gam.isReceived
-                              ? "bg-secondary/20 text-secondary"
-                              : "bg-tertiary/20 text-tertiary"
-                          }`}
+                      ) : (
+                        <button
+                          className="btn btn-subtle"
+                          onClick={() =>
+                            setPanel({
+                              type: "receive",
+                              id: g.id,
+                              name: g.name,
+                              amount: g.payoutAmount,
+                            })
+                          }
                         >
-                          {gam.isReceived
-                            ? t.commitments.gameyaReceivedBadge
-                            : t.commitments.gameyaNotReceivedBadge}
-                        </span>
-                      </div>
-                      <p className="text-[13px] text-on-surface-variant mt-0.5">
-                        {t.commitments.gameyaShare.replace("{amount}", formatAmount(gam.monthlyShare))}{" "}
-                        · {t.commitments.gameyaPayoutTurn.replace("{month}", String(gam.payoutMonth))}{" "}
-                        ·{" "}
-                        <span className="font-semibold text-primary">
-                          {t.commitments.gameyaPayoutAmount.replace("{amount}", formatAmount(gam.payoutAmount))}
-                        </span>
-                      </p>
+                          {w("Mark received", "سجّل القبض")}
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </section>
+          <section id="goals" className="section">
+            <SectionHeading
+              title={w("Savings goals", "أهداف التحويش")}
+              action={
+                <button
+                  className="text-action"
+                  onClick={() => setPanel({ type: "goal" })}
+                >
+                  {w("Add goal", "إضافة هدف")}
+                </button>
+              }
+            />
+            {goals.length === 0 && (
+              <p className="muted">
+                {w(
+                  "Add a goal to start setting money aside.",
+                  "ضيف هدف عشان تبدأ تحوّش له.",
+                )}
+              </p>
+            )}
+            {goals.map((g) => {
+              const pct =
+                g.targetAmount > 0
+                  ? Math.min(
+                      100,
+                      Math.round((g.currentAmount / g.targetAmount) * 100),
+                    )
+                  : 0;
+              return (
+                <article className="saving-goal" key={g.id}>
+                  <div className="account-line">
+                    <div>
+                      <h3>
+                        <bdi>{g.title}</bdi>
+                      </h3>
+                      {g.targetDate && (
+                        <small>{dateLabel(cairoDate(g.targetDate))}</small>
+                      )}
                     </div>
-
                     <button
-                      onClick={() => deleteGameya(gam.id)}
-                      className="text-on-surface-variant/40 hover:text-error transition-colors p-1"
-                      title={t.common.delete}
+                      className="text-action"
+                      onClick={() => setPanel({ type: "goal", goal: g })}
                     >
-                      <span className="material-symbols-outlined text-[20px]">delete</span>
+                      {w("Edit", "تعديل")}
                     </button>
                   </div>
-
-                  {/* Progress Bar */}
-                  <div className="flex flex-col gap-1.5">
-                    <div className="flex justify-between text-[12px] text-on-surface-variant font-medium">
-                      <span>
-                        سددت {gam.paidMonths} من {gam.totalMonths} شهر
+                  <div className="saving-goal-meta">
+                    <p>
+                      {accountMoney(g.currentAmount)}{" "}
+                      <span className="muted">
+                        {w("of", "من")} {accountMoney(g.targetAmount)}
                       </span>
-                      <span>{percent}%</span>
-                    </div>
-                    <div className="w-full h-2.5 rounded-full bg-surface-container-high overflow-hidden">
-                      <div
-                        className="h-full rounded-full transition-all duration-500 bg-gradient-to-r from-tertiary to-secondary"
-                        style={{ width: `${percent}%` }}
-                      ></div>
-                    </div>
+                    </p>
+                    <span className="badge badge-accent">
+                      {new Intl.NumberFormat(ar ? "ar-EG" : "en").format(pct)}%
+                    </span>
                   </div>
-
-                  {/* Pay action */}
-                  <div className="flex items-center justify-end pt-2 border-t border-outline-variant/20">
+                  <div
+                    className="progress-track"
+                    role="progressbar"
+                    aria-label={g.title}
+                    aria-valuenow={g.currentAmount}
+                    aria-valuemin={0}
+                    aria-valuemax={g.targetAmount}
+                  >
+                    <div
+                      className={
+                        "progress-fill" + (pct >= 100 ? " good" : "")
+                      }
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <div className="line-actions">
                     <button
-                      onClick={() => handlePayGameya(gam.id)}
-                      disabled={payingId === gam.id || paidThisM || gam.paidMonths >= gam.totalMonths}
-                      className={`flex items-center gap-1.5 px-4 py-1.5 rounded-full font-label-caps text-label-caps font-bold transition-all ${
-                        paidThisM
-                          ? "bg-secondary/20 text-secondary cursor-default"
-                          : "bg-primary text-on-primary hover:brightness-110 active:scale-95 shadow-md"
-                      }`}
+                      className="btn btn-subtle"
+                      onClick={() => setPanel({ type: "deposit", goal: g })}
                     >
-                      <span className="material-symbols-outlined text-[16px]">
-                        {paidThisM ? "check_circle" : "check"}
-                      </span>
-                      {paidThisM ? t.dashboard.paidBadge : t.commitments.gameyaPayShareAction}
+                      {w("Add money", "إضافة مبلغ")}
+                    </button>
+                    <button
+                      className="text-action"
+                      onClick={() =>
+                        setPanel({
+                          type: "remove",
+                          kind: "goal",
+                          id: g.id,
+                          name: g.title,
+                        })
+                      }
+                    >
+                      {w("Archive", "أرشفة")}
                     </button>
                   </div>
-                </div>
+                </article>
               );
-            })
+            })}
+          </section>
+        </div>
+        <aside id="budget" className="section plan-budget">
+          <SectionHeading
+            title={w("Period budget", "ميزانية الفترة")}
+            action={
+              active ? (
+                <button
+                  className="text-action"
+                  onClick={() => setPanel({ type: "budget", cycle: active })}
+                >
+                  {w("Edit", "تعديل")}
+                </button>
+              ) : undefined
+            }
+          />
+          {active ? (
+            <>
+              <dl className="statement-lines">
+                <div>
+                  <dt>{w("Income", "الدخل")}</dt>
+                  <dd>{accountMoney(totals.income)}</dd>
+                </div>
+                <div>
+                  <dt>{w("Spending budget", "ميزانية الصرف")}</dt>
+                  <dd>{accountMoney(totals.budget)}</dd>
+                </div>
+                <div>
+                  <dt>{w("Spent", "اللي اتصرف")}</dt>
+                  <dd>{accountMoney(totals.spent)}</dd>
+                </div>
+                <div>
+                  <dt>{w("Unpaid commitments", "التزامات لسه مستحقة")}</dt>
+                  <dd>{accountMoney(totals.reserved)}</dd>
+                </div>
+                <div>
+                  <dt>{w("Moved to savings", "اتحوّل للتحويش")}</dt>
+                  <dd>{accountMoney(totals.savingsTransfers)}</dd>
+                </div>
+                <div
+                  className={
+                    "statement-total" + (totals.available < 0 ? " over" : "")
+                  }
+                >
+                  <dt>{w("Left to spend", "فاضل للصرف")}</dt>
+                  <dd>{accountMoney(totals.available)}</dd>
+                </div>
+              </dl>
+              <p className="section-note">
+                {w("Sadqa", "الصدقة")} · {accountMoney(totals.sadqaSpent)}{" "}
+                {w("of", "من")} {accountMoney(totals.sadqaGoal)}
+              </p>
+            </>
+          ) : (
+            <p className="muted">
+              {w(
+                "Set a spending limit whenever you’re ready. You can already record expenses.",
+                "حدّد ميزانيتك وقت ما تحب. تقدر تسجّل مصاريفك من دلوقتي.",
+              )}
+            </p>
           )}
-        </section>
-      )}
-
-      {/* Modal: Add Installment */}
-      {showInstallmentModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="glass-card bg-surface-container border border-outline-variant rounded-2xl p-6 w-[92vw] max-w-lg shadow-2xl flex flex-col gap-4 mx-auto my-auto relative z-10 flex-shrink-0">
-            <div className="flex items-center justify-between">
-              <h3 className="font-title-md text-title-md text-on-surface font-bold">
-                {t.commitments.modalAddInstallmentTitle}
-              </h3>
-              <button
-                onClick={() => setShowInstallmentModal(false)}
-                className="text-on-surface-variant hover:text-on-surface"
-              >
-                <span className="material-symbols-outlined">close</span>
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateInstallment} className="flex flex-col gap-3">
-              <div>
-                <label className="block text-[12px] font-semibold text-on-surface-variant mb-1">
-                  اسم القسط / السلعة
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder={t.commitments.namePlaceholder}
-                  value={instName}
-                  onChange={(e) => setInstName(e.target.value)}
-                  className="w-full bg-surface-container-high border border-outline-variant rounded-xl px-3 py-2 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[12px] font-semibold text-on-surface-variant mb-1">
-                    {t.commitments.totalAmountLabel}
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    required
-                    placeholder="12000"
-                    value={instTotal}
-                    onChange={(e) => handleInstTotalChange(e.target.value)}
-                    className="w-full bg-surface-container-high border border-outline-variant rounded-xl px-3 py-2 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[12px] font-semibold text-on-surface-variant mb-1">
-                    {t.commitments.totalMonthsLabel}
-                  </label>
-                  <input
-                    type="number"
-                    required
-                    placeholder="12"
-                    value={instMonths}
-                    onChange={(e) => handleInstMonthsChange(e.target.value)}
-                    className="w-full bg-surface-container-high border border-outline-variant rounded-xl px-3 py-2 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[12px] font-semibold text-on-surface-variant mb-1">
-                    {t.commitments.monthlyAmountLabel}
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    required
-                    placeholder="1000"
-                    value={instMonthly}
-                    onChange={(e) => setInstMonthly(e.target.value)}
-                    className="w-full bg-surface-container-high border border-outline-variant rounded-xl px-3 py-2 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[12px] font-semibold text-on-surface-variant mb-1">
-                    {t.commitments.dueDayLabel}
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="31"
-                    required
-                    value={instDueDay}
-                    onChange={(e) => setInstDueDay(e.target.value)}
-                    className="w-full bg-surface-container-high border border-outline-variant rounded-xl px-3 py-2 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[12px] font-semibold text-on-surface-variant mb-1">
-                  {t.commitments.providerLabel}
-                </label>
-                <input
-                  type="text"
-                  placeholder={t.commitments.providerPlaceholder}
-                  value={instProvider}
-                  onChange={(e) => setInstProvider(e.target.value)}
-                  className="w-full bg-surface-container-high border border-outline-variant rounded-xl px-3 py-2 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary"
-                />
-              </div>
-
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowInstallmentModal(false)}
-                  className="flex-1 py-2.5 rounded-xl border border-outline-variant text-on-surface font-label-caps text-label-caps"
-                >
-                  {t.common.cancel}
-                </button>
-                <button
-                  type="submit"
-                  className="flex-1 py-2.5 rounded-xl bg-primary text-on-primary font-label-caps text-label-caps font-bold hover:brightness-110"
-                >
-                  {t.common.save}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Add Recurring Bill */}
-      {showRecurringModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="glass-card bg-surface-container border border-outline-variant rounded-2xl p-6 w-[92vw] max-w-lg shadow-2xl flex flex-col gap-4 mx-auto my-auto relative z-10 flex-shrink-0">
-            <div className="flex items-center justify-between">
-              <h3 className="font-title-md text-title-md text-on-surface font-bold">
-                {t.commitments.modalAddRecurringTitle}
-              </h3>
-              <button
-                onClick={() => setShowRecurringModal(false)}
-                className="text-on-surface-variant hover:text-on-surface"
-              >
-                <span className="material-symbols-outlined">close</span>
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateRecurring} className="flex flex-col gap-3">
-              <div>
-                <label className="block text-[12px] font-semibold text-on-surface-variant mb-1">
-                  اسم الفاتورة أو الاشتراك
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="مثلاً: نت منزلي WE، اشتراك الجيم"
-                  value={recName}
-                  onChange={(e) => setRecName(e.target.value)}
-                  className="w-full bg-surface-container-high border border-outline-variant rounded-xl px-3 py-2 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[12px] font-semibold text-on-surface-variant mb-1">
-                    المبلغ ({state.currency})
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    required
-                    placeholder="350"
-                    value={recAmount}
-                    onChange={(e) => setRecAmount(e.target.value)}
-                    className="w-full bg-surface-container-high border border-outline-variant rounded-xl px-3 py-2 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[12px] font-semibold text-on-surface-variant mb-1">
-                    يوم السداد في الشهر
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="31"
-                    required
-                    value={recDueDay}
-                    onChange={(e) => setRecDueDay(e.target.value)}
-                    className="w-full bg-surface-container-high border border-outline-variant rounded-xl px-3 py-2 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary"
-                  />
-                </div>
-              </div>
-
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowRecurringModal(false)}
-                  className="flex-1 py-2.5 rounded-xl border border-outline-variant text-on-surface font-label-caps text-label-caps"
-                >
-                  {t.common.cancel}
-                </button>
-                <button
-                  type="submit"
-                  className="flex-1 py-2.5 rounded-xl bg-primary text-on-primary font-label-caps text-label-caps font-bold hover:brightness-110"
-                >
-                  {t.common.save}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Add Gam'eya */}
-      {showGameyaModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="glass-card bg-surface-container border border-outline-variant rounded-2xl p-6 w-[92vw] max-w-lg shadow-2xl flex flex-col gap-4 mx-auto my-auto relative z-10 flex-shrink-0">
-            <div className="flex items-center justify-between">
-              <h3 className="font-title-md text-title-md text-on-surface font-bold">
-                {t.commitments.modalAddGameyaTitle}
-              </h3>
-              <button
-                onClick={() => setShowGameyaModal(false)}
-                className="text-on-surface-variant hover:text-on-surface"
-              >
-                <span className="material-symbols-outlined">close</span>
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateGameya} className="flex flex-col gap-3">
-              <div>
-                <label className="block text-[12px] font-semibold text-on-surface-variant mb-1">
-                  اسم الجمعية
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="مثلاً: جمعية الشغل، جمعية ماما"
-                  value={gamName}
-                  onChange={(e) => setGamName(e.target.value)}
-                  className="w-full bg-surface-container-high border border-outline-variant rounded-xl px-3 py-2 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[12px] font-semibold text-on-surface-variant mb-1">
-                    {t.commitments.shareAmountLabel}
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    required
-                    placeholder="2000"
-                    value={gamShare}
-                    onChange={(e) => {
-                      setGamShare(e.target.value);
-                      const s = parseFloat(e.target.value);
-                      const m = parseFloat(gamMonths);
-                      if (s > 0 && m > 0) setGamPayoutAmount(String(s * m));
-                    }}
-                    className="w-full bg-surface-container-high border border-outline-variant rounded-xl px-3 py-2 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[12px] font-semibold text-on-surface-variant mb-1">
-                    عدد الشهور
-                  </label>
-                  <input
-                    type="number"
-                    required
-                    placeholder="10"
-                    value={gamMonths}
-                    onChange={(e) => {
-                      setGamMonths(e.target.value);
-                      const m = parseFloat(e.target.value);
-                      const s = parseFloat(gamShare);
-                      if (s > 0 && m > 0) setGamPayoutAmount(String(s * m));
-                    }}
-                    className="w-full bg-surface-container-high border border-outline-variant rounded-xl px-3 py-2 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[12px] font-semibold text-on-surface-variant mb-1">
-                    {t.commitments.payoutMonthLabel}
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="12"
-                    required
-                    placeholder="5"
-                    value={gamPayoutMonth}
-                    onChange={(e) => setGamPayoutMonth(e.target.value)}
-                    className="w-full bg-surface-container-high border border-outline-variant rounded-xl px-3 py-2 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[12px] font-semibold text-on-surface-variant mb-1">
-                    {t.commitments.payoutAmountLabel}
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    required
-                    placeholder="20000"
-                    value={gamPayoutAmount}
-                    onChange={(e) => setGamPayoutAmount(e.target.value)}
-                    className="w-full bg-surface-container-high border border-outline-variant rounded-xl px-3 py-2 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary"
-                  />
-                </div>
-              </div>
-
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowGameyaModal(false)}
-                  className="flex-1 py-2.5 rounded-xl border border-outline-variant text-on-surface font-label-caps text-label-caps"
-                >
-                  {t.common.cancel}
-                </button>
-                <button
-                  type="submit"
-                  className="flex-1 py-2.5 rounded-xl bg-primary text-on-primary font-label-caps text-label-caps font-bold hover:brightness-110"
-                >
-                  {t.common.save}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+          <button className="btn" onClick={() => setPanel({ type: "budget" })}>
+            {active
+              ? w("Add a period", "إضافة فترة")
+              : w("Set up budget", "حدّد الميزانية")}
+          </button>
+          {overview.cycles.length > 0 && (
+            <details className="plan-details">
+              <summary>{w("Budget periods", "فترات الميزانية")}</summary>
+              <ul className="account-list">
+                {overview.cycles.map((c) => (
+                  <li className="account-line" key={c.id}>
+                    <Link href={"/history?cycleId=" + encodeURIComponent(c.id)}>
+                      {cycleLabel(c)}
+                    </Link>
+                    <button
+                      className="text-action"
+                      onClick={() => setPanel({ type: "budget", cycle: c })}
+                    >
+                      {w("Edit", "تعديل")}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </aside>
+      </div>
+      {panel && (
+        <Dialog title={titleFor(panel)} onClose={close}>
+          {panel.type === "budget" && (
+            <BudgetForm cycle={panel.cycle} done={close} />
+          )}
+          {panel.type === "schedule" && <ScheduleForm done={close} />}
+          {panel.type === "goal" && <GoalForm goal={panel.goal} done={close} />}
+          {panel.type === "deposit" && (
+            <DepositForm goal={panel.goal} done={close} />
+          )}
+          {panel.type === "pay" && (
+            <LedgerForm
+              label={w("Confirm payment", "أكّد الدفعة")}
+              onSaved={close}
+              save={(_, key) =>
+                mutate((ledger) =>
+                  payOccurrence(
+                    panel.item.kind,
+                    panel.item.commitmentId,
+                    panel.item.dueDate,
+                    key,
+                    ledger,
+                  ),
+                )
+              }
+            >
+              <p>
+                <bdi>{panel.item.name}</bdi> · {dateLabel(panel.item.dueDate)}
+              </p>
+              <strong>{accountMoney(panel.item.amount)}</strong>
+            </LedgerForm>
+          )}
+          {panel.type === "receive" && (
+            <LedgerForm
+              label={w("Confirm receipt", "أكّد القبض")}
+              onSaved={close}
+              save={(_, key) =>
+                mutate((ledger) => receiveGameya(panel.id, key, ledger))
+              }
+            >
+              <p>
+                <bdi>{panel.name}</bdi> · {accountMoney(panel.amount)}
+              </p>
+              <p className="muted">
+                {w(
+                  "This records cash received separately from your everyday budget.",
+                  "المبلغ هيتسجل كفلوس استلمتها بشكل منفصل عن ميزانية الصرف.",
+                )}
+              </p>
+            </LedgerForm>
+          )}
+          {panel.type === "remove" && (
+            <LedgerForm
+              label={w("Confirm", "تأكيد")}
+              onSaved={close}
+              save={() =>
+                mutate((ledger) =>
+                  ({
+                    gameya: deleteGameya,
+                    installment: deleteInstallment,
+                    recurring: deleteRecurringExpense,
+                    goal: deleteGoal,
+                  })[panel.kind](panel.id, ledger),
+                )
+              }
+            >
+              <p>
+                <bdi>{panel.name}</bdi>
+              </p>
+              <p className="muted">
+                {w(
+                  "Past payments stay in your ledger.",
+                  "الدفعات القديمة بتفضل موجودة في الدفتر.",
+                )}
+              </p>
+            </LedgerForm>
+          )}
+        </Dialog>
       )}
     </main>
   );

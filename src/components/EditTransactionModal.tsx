@@ -1,172 +1,214 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import { useRef, useState, type FormEvent } from "react";
+import Link from "next/link";
+import { deleteTransaction, updateTransaction } from "@/lib/actions";
+import { useTranslation } from "@/lib/i18n/context";
 import { useStore } from "@/lib/store";
-import { Transaction, Category, DEFAULT_CATEGORIES } from "@/lib/types";
+import { DEFAULT_CATEGORIES, type Transaction } from "@/lib/types";
+import { Dialog, Icon, Money } from "@/components/ui/Daftar";
+import {
+  ExpenseFields,
+  type ExpenseFieldsValue,
+} from "@/components/ui/ExpenseFields";
 
-interface EditTransactionModalProps {
+export function EditTransactionModal({
+  transaction,
+  onClose,
+}: {
   transaction: Transaction;
-  onClose: () => void;
-}
-
-export function EditTransactionModal({ transaction, onClose }: EditTransactionModalProps) {
-  const { state, updateTransaction, deleteTransaction } = useStore();
-  const [amount, setAmount] = useState(String(transaction.amount));
-  const [description, setDescription] = useState(transaction.description);
-  const [category, setCategory] = useState<Category>(transaction.category);
-  const [date, setDate] = useState(transaction.date);
-  const [saving, setSaving] = useState(false);
-
-  // Close on Escape key
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
-  }, [onClose]);
-
-  const handleSave = async () => {
-    const parsed = Number(amount);
-    if (!parsed || parsed <= 0) return;
-    setSaving(true);
+  onClose: (changed?: boolean) => void;
+}) {
+  const { overview, mutate } = useStore();
+  const { isRTL: ar } = useTranslation();
+  const [openedCurrency] = useState(overview?.currency);
+  const currencyChanged = Boolean(
+    openedCurrency && overview?.currency !== openedCurrency,
+  );
+  const linked = transaction.kind !== "expense";
+  const bankSource = transaction.sourceType === "bankAlert";
+  const [fields, setFields] = useState<ExpenseFieldsValue>({
+    amount: String(transaction.amount),
+    description: transaction.description,
+    category: transaction.category,
+    date: transaction.date.slice(0, 10),
+  });
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (lock.current || currencyChanged) return;
+    if (!confirmDelete && !fields.description.trim()) {
+      setError(ar ? "اكتب وصفاً للمصروف." : "Enter a description.");
+      return;
+    }
+    lock.current = true;
+    setBusy(true);
+    setError("");
     try {
-      await updateTransaction(transaction.id, {
-        amount: parsed,
-        description: description.trim(),
-        category,
-        date,
-      });
-      onClose();
+      if (confirmDelete)
+        await mutate((context) => deleteTransaction(transaction.id, context));
+      else
+        await mutate((context) =>
+          updateTransaction(
+            transaction.id,
+            {
+              date: fields.date,
+              amount: Number(fields.amount),
+              description: fields.description.trim(),
+              category: fields.category,
+            },
+            context,
+          ),
+        );
+      onClose(true);
+    } catch (err) {
+      setError(
+        err instanceof Error &&
+          /savings balance|available category|Confirm your ledger currency|account or currency changed/i.test(
+            err.message,
+          )
+          ? err.message
+          : ar
+            ? "مقدرناش نأكد التغيير. بياناتك لسه موجودة. جرّب تاني."
+            : "We could not confirm this change. Your entries are still here. Try again.",
+      );
     } finally {
-      setSaving(false);
+      lock.current = false;
+      setBusy(false);
     }
   };
-
-  const handleDelete = async () => {
-    if (!confirm(`Delete "${transaction.description}"?`)) return;
-    await deleteTransaction(transaction.id);
-    onClose();
+  const close = () => {
+    if (!lock.current) onClose();
   };
-
+  const source =
+    transaction.kind === "transfer"
+      ? "/commitments#goals"
+      : "/commitments#payments";
+  const title = confirmDelete
+    ? linked
+      ? ar
+        ? "عكس العملية؟"
+        : "Reverse this entry?"
+      : ar
+        ? "حذف المصروف؟"
+        : "Delete this expense?"
+    : linked
+      ? ar
+        ? "تفاصيل العملية"
+        : "Entry details"
+      : ar
+        ? "تعديل المصروف"
+        : "Edit expense";
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-center items-center p-4">
-      {/* Backdrop */}
-      <div
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-        onClick={onClose}
-        aria-hidden="true"
-      />
-
-      {/* Modal */}
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Edit transaction"
-        className="relative w-full sm:w-[400px] max-h-[90vh] bg-surface rounded-2xl flex flex-col shadow-2xl border border-outline-variant/20 animate-in fade-in slide-in-from-bottom-4 duration-300"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between border-b border-outline-variant px-lg py-4 bg-surface flex-shrink-0 sm:px-lg sm:py-4">
-          <h3 className="font-title-md text-title-md text-on-surface">Edit Transaction</h3>
-          <button
-            onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high transition-colors"
-            aria-label="Close"
-          >
-            <span className="material-symbols-outlined text-[20px]">close</span>
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-lg pb-safe">
-          <div className="flex flex-col gap-5">
-            <div className="flex flex-col gap-4">
-              <div>
-                <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                  AMOUNT ({state.currency})
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  step="0.01"
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 font-mono-data text-mono-data text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-                />
-              </div>
-
-              <div>
-                <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                  DESCRIPTION
-                </label>
-                <input
-                  type="text"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="What was this for?"
-                  className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-4 py-3 text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-                />
-              </div>
-
-              <div className="flex gap-4">
-                <div className="flex-1">
-                  <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                    DATE
-                  </label>
-                  <input
-                    type="date"
-                    value={date.split('T')[0]}
-                    onChange={(e) => setDate(new Date(e.target.value + 'T12:00:00').toISOString())}
-                    className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-3 py-3 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-                  />
-                </div>
-
-                <div className="flex-1">
-                  <label className="font-label-caps text-label-caps text-on-surface-variant mb-1 block">
-                    CATEGORY
-                  </label>
-                  <select
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value as Category)}
-                    className="w-full bg-surface-container-high border border-outline-variant rounded-lg px-3 py-3 text-on-surface font-body-sm text-body-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-                  >
-                    {(state.categories.length > 0
-                      ? state.categories
-                      : DEFAULT_CATEGORIES
-                    ).map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="flex gap-2">
-                <button
-                  onClick={handleDelete}
-                  className="px-4 py-3 rounded-xl bg-error/10 text-error font-label-caps text-label-caps hover:bg-error/20 transition-all border border-error/20"
-                >
-                  Delete
-                </button>
-                <div className="flex-1" />
-                <button
-                  onClick={onClose}
-                  className="px-4 py-3 rounded-xl border border-outline-variant text-on-surface font-label-caps text-label-caps hover:bg-surface-container-high transition-all"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={handleSave}
-                  disabled={saving || !Number(amount) || !description.trim()}
-                  className="px-6 py-3 rounded-xl bg-primary text-on-primary font-label-caps text-label-caps hover:brightness-110 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  {saving ? "Saving…" : "Save"}
-                </button>
-              </div>
-            </div>
+    <Dialog title={title} onClose={close}>
+      {linked && !confirmDelete ? (
+        <div className="stack">
+          <p>
+            <bdi>{transaction.description}</bdi> ·{" "}
+            <Money amount={transaction.amount} currency={overview?.currency} />
+          </p>
+          <p className="muted">
+            {bankSource ? (ar ? "المبلغ ده اتسجّل من رسالة بنك وافقت عليها." : "This cash receipt was recorded from an approved bank message.") : ar
+              ? "العملية دي مرتبطة بالخطة. عكسها هيحدّث السجل المرتبط بيها."
+              : "This entry is linked to your plan. Reversing it also updates its source record."}
+          </p>
+          <div className="row">
+            {!bankSource && <Link className="btn btn-subtle" href={source}>
+              {ar ? "افتح الخطة" : "Open plan"}
+            </Link>}
+            <button
+              type="button"
+              className="btn btn-danger"
+              onClick={() => setConfirmDelete(true)}
+            >
+              {ar ? "عكس العملية" : "Reverse entry"}
+            </button>
           </div>
         </div>
-      </div>
-    </div>
+      ) : (
+        <form onSubmit={submit} className="stack" aria-busy={busy}>
+          <fieldset disabled={busy}>
+            {confirmDelete ? (
+              <p>
+                <bdi>{transaction.description}</bdi> ·{" "}
+                <Money
+                  amount={transaction.amount}
+                  currency={overview?.currency}
+                />
+              </p>
+            ) : (
+              <ExpenseFields
+                value={fields}
+                onChange={setFields}
+                currency={overview?.currency || "EGP"}
+                options={
+                  overview?.categories
+                    .filter((c) => !c.archived)
+                    .map((c) => c.name) ?? [...DEFAULT_CATEGORIES]
+                }
+              />
+            )}
+          </fieldset>
+          {confirmDelete && bankSource && <p className="muted">{ar ? "هيتسجّل إن المعاملة البنكية الأصلية اتعكست." : "The original bank message will be marked as reversed."}</p>}
+          {currencyChanged && (
+            <p className="error-message" role="alert">
+              {ar
+                ? "عملة الدفتر اتغيّرت. اقفل النافذة وافتحها تاني."
+                : "Your ledger currency changed. Reopen this dialog before saving."}
+            </p>
+          )}
+          {error && (
+            <p className="error-message" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="row space-between">
+            {confirmDelete ? (
+              <button
+                type="button"
+                className="btn btn-subtle"
+                disabled={busy}
+                onClick={() => setConfirmDelete(false)}
+              >
+                {ar ? "رجوع" : "Go back"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-subtle"
+                disabled={busy}
+                onClick={() => setConfirmDelete(true)}
+              >
+                <Icon name="trash" size={16} />
+                {ar ? "حذف" : "Delete"}
+              </button>
+            )}
+            <button
+              className={confirmDelete ? "btn btn-danger" : "btn btn-primary"}
+              disabled={busy}
+            >
+              {busy
+                ? ar
+                  ? "لحظة…"
+                  : "Working…"
+                : confirmDelete
+                  ? linked
+                    ? ar
+                      ? "تأكيد العكس"
+                      : "Confirm reversal"
+                    : ar
+                      ? "تأكيد الحذف"
+                      : "Confirm delete"
+                  : ar
+                    ? "حفظ التعديل"
+                    : "Save changes"}
+            </button>
+          </div>
+        </form>
+      )}
+    </Dialog>
   );
 }

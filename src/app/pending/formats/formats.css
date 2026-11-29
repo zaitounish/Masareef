@@ -1,0 +1,73 @@
+.bank-formats {
+  max-width: 55rem;
+  overflow-wrap: anywhere;
+}
+.bank-formats .page-heading {
+  margin-top: 1rem;
+}
+.format-form {
+  max-width: 43rem;
+  margin-block: 1.25rem;
+}
+.format-form fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.format-form .muted {
+  margin: 0;
+  line-height: 1.55;
+}
+.format-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.format-slots button {
+  font: inherit;
+  font-family: ui-monospace, monospace;
+  font-size: 0.84rem;
+  background: var(--surface);
+  color: var(--accent);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  padding: 0.4rem 0.8rem;
+  min-height: 40px;
+  box-shadow: var(--shadow-xs);
+  transition:
+    background-color var(--fast) var(--ease),
+    border-color var(--fast) var(--ease);
+}
+.format-slots button:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.format-example summary {
+  cursor: pointer;
+  color: var(--accent);
+  padding-block: 0.4rem;
+}
+.format-example p {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 0.9rem;
+  text-align: start;
+}
+.format-list {
+  padding: 0;
+  list-style: none;
+}
+.format-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  padding: 0.8rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.format-list small {
+  display: block;
+  color: var(--muted);
+  margin-block-start: 0.15rem;
+}

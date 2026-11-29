@@ -1,0 +1,114 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { createJiti } from "jiti";
+import {
+  encryptProviderKey,
+  decryptProviderKey,
+} from "../src/lib/provider-cipher.mjs";
+import { postgresConnection } from "../src/lib/postgres-connection.mjs";
+
+const load = createJiti(import.meta.url);
+const { normalizeVoiceDraft } = load("../src/lib/voice.ts");
+const { avatarUrl } = load("../src/lib/account-profile.ts");
+
+test("voice drafts preserve uncertain amounts, per-item dates and cent precision", () => {
+  const draft = normalizeVoiceDraft(
+    JSON.stringify({
+      Amount: 99,
+      Items: [
+        {
+          Amount: "0.49",
+          Description: "مواصلات امبارح",
+          Category: "Transportation",
+          Date: "2026-11-18",
+        },
+        {
+          Amount: 2.25,
+          Description: "Tea",
+          Category: "Unknown",
+          Date: "2026-02-30",
+        },
+      ],
+    }),
+    "note",
+    ["Transportation", "Not Settled"],
+    "2026-11-19",
+  );
+  assert.equal(draft.Amount, 2.74);
+  assert.equal(draft.Items[0].Date, "2026-11-18");
+  assert.equal(draft.Items[1].Date, "2026-11-19");
+  assert.equal(draft.Items[1].DateNeedsReview, true);
+  assert.equal(draft.Items[1].Category, "Not Settled");
+  const unclear = normalizeVoiceDraft(
+    '{"Items":[{"Description":"bus fare"}]}',
+    "bus fare",
+    [],
+    "2026-11-19",
+  );
+  assert.equal(unclear.Items[0].Amount, null);
+  assert.equal(unclear.Amount, null);
+
+  const empty = normalizeVoiceDraft(
+    '{"Items":[]}',
+    "hello there",
+    ["Food", "Not Settled"],
+    "2026-11-19",
+  );
+  assert.deepEqual(empty.Items, []);
+
+  const resilient = normalizeVoiceDraft(
+    JSON.stringify({
+      Items: [
+        {
+          Amount: "١٬٢٠٠٫٥",
+          Description: "غدا",
+          Category: "أكل وشرب",
+          Date: "2026-11-19",
+        },
+        { Amount: null, Description: "" },
+      ],
+    }),
+    "note",
+    ["Food", "Not Settled"],
+    "2026-11-19",
+  );
+  assert.equal(resilient.Items.length, 1);
+  assert.equal(resilient.Items[0].Amount, 1200.5);
+  assert.equal(resilient.Items[0].Category, "Food");
+});
+
+test("provider encryption binds ciphertext to its owner and provider", () => {
+  const previous = process.env.MASAREEF_KEYS_SECRET;
+  process.env.MASAREEF_KEYS_SECRET = randomBytes(32).toString("hex");
+  try {
+    const token = encryptProviderKey("owner-1", "groq", "synthetic-fixture");
+    assert.ok(!token.includes("synthetic-fixture"));
+    assert.equal(
+      decryptProviderKey("owner-1", "groq", token),
+      "synthetic-fixture",
+    );
+    assert.throws(() => decryptProviderKey("owner-2", "groq", token));
+    assert.throws(() => decryptProviderKey("owner-1", "gemini", token));
+  } finally {
+    if (previous === undefined) delete process.env.MASAREEF_KEYS_SECRET;
+    else process.env.MASAREEF_KEYS_SECRET = previous;
+  }
+});
+
+test("remote database TLS and legacy avatar URLs retain safe defaults", () => {
+  const remote = postgresConnection(
+    "postgresql://example.invalid/db?sslmode=disable",
+  );
+  assert.equal(remote.ssl.rejectUnauthorized, true);
+  assert.equal(
+    new URL(remote.connectionString).searchParams.has("sslmode"),
+    false,
+  );
+  assert.equal(postgresConnection("postgresql://127.0.0.1/db").ssl, false);
+  assert.match(
+    avatarUrl("data:image/png;base64,AA=="),
+    /^\/api\/account\/avatar\?v=/,
+  );
+  assert.equal(avatarUrl("https://example.invalid/remote"), null);
+});

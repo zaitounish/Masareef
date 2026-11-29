@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="ar-EG" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#F7F4EB"><title>مصاريف | Masareef</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#F7F4EB;color:#202B36;font:1rem/1.65 system-ui,sans-serif}main{width:min(100% - 2rem,30rem);margin:8vh auto;padding:1.5rem;border-block-start:3px solid #254B8D}h1{margin:.5rem 0;font-size:1.8rem}p{margin:.65rem 0 1.25rem}.brand{font-weight:750;color:#254B8D}.actions{display:flex;gap:.85rem;align-items:center;flex-wrap:wrap}button,a,input{font:inherit}button,a{cursor:pointer;color:#254B8D}button{background:#254B8D;color:white;border:0;border-radius:.3rem;padding:.5rem 1rem}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #245c60;outline-offset:3px}label{display:block;margin-block:.75rem .25rem}input{width:100%;padding:.55rem;background:#fffdf7;border:1px solid #687580;border-radius:.3rem}form{margin-top:1rem}form button{margin-block:1rem}#status{color:#28544B;margin:.3rem 0}
+</style><script src="/offline-draft.js" defer></script></head><body><main><span class="brand">مصاريف · Masareef</span>
+<h1 id="title">أنت أوفلاين</h1><p id="explain">لما الإنترنت يرجع، سجّل الدخول لنفس الحساب عشان تفتح مسوداتك. <span lang="en">Reconnect and sign in to the same account to open your drafts.</span></p>
+<div class="actions"><a id="return" href="/add">الرجوع لإضافة مصروف</a><button id="language" type="button" lang="en">English</button></div>
+<form id="draft" hidden><h2 id="heading">مسودة مصروف</h2><label id="amount-label" for="amount">المبلغ</label><input inputmode="decimal" id="amount" maxlength="20" required>
+<label id="note-label" for="description">الوصف</label><input id="description" maxlength="500" required><label id="date-label" for="date">التاريخ</label><input id="date" type="date" required>
+<button id="save" type="submit">حفظ المسودة على الجهاز</button></form><p id="status" role="status"></p></main></body></html>

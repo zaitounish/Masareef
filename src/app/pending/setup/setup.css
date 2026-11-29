@@ -1,0 +1,37 @@
+.bank-setup {
+  max-width: 54rem;
+}
+.bank-setup .page-heading {
+  margin-top: 1.1rem;
+}
+.bank-setup .section {
+  scroll-margin-block-start: 5rem;
+}
+.bank-setup p,
+.setup-steps {
+  line-height: 1.65;
+  max-width: 70ch;
+}
+.bank-setup p + p {
+  margin-block-start: 0.75rem;
+}
+.setup-steps {
+  padding-inline-start: 1.45rem;
+}
+.setup-steps li {
+  margin-block: 0.65rem;
+  padding-inline-start: 0.25rem;
+}
+.bank-setup pre {
+  background: var(--surface-low);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  padding: 0.75rem 0.95rem;
+  margin-block: 0.6rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+  text-align: left;
+  line-height: 1.55;
+}

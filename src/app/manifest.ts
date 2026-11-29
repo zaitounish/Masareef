@@ -2,25 +2,19 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Masareef | Budget Voice",
+    id: "/",
+    name: "Masareef | مصاريف",
     short_name: "Masareef",
-    description: "Frictionless daily expense recording via voice memos.",
+    description: "Record expenses and plan your household budget.",
     start_url: "/",
+    scope: "/",
+    categories: ["finance"],
     display: "standalone",
-    orientation: "portrait",
-    background_color: "#0b1326",
-    theme_color: "#0b1326",
+    background_color: "#f7f4eb",
+    theme_color: "#f7f4eb",
     icons: [
-      {
-        src: "/icon-192x192.png",
-        sizes: "192x192",
-        type: "image/png",
-      },
-      {
-        src: "/icon-512x512.png",
-        sizes: "512x512",
-        type: "image/png",
-      },
+      { src: "/icon-192x192.png", sizes: "192x192", type: "image/png" },
+      { src: "/icon-512x512.png", sizes: "512x512", type: "image/png" },
       {
         src: "/icon-maskable-512x512.png",
         sizes: "512x512",

@@ -14,6 +14,11 @@ export async function auth() {
  * Use this to gate API routes and server actions.
  */
 export async function getUserId(): Promise<string | null> {
-  const session = await auth();
-  return (session?.user as { id: string } | null)?.id ?? null;
+  return (await auth())?.user?.id ?? null;
+}
+
+export async function requireUserId() {
+  const id = await getUserId();
+  if (!id) throw new Error("Unauthorized");
+  return id;
 }

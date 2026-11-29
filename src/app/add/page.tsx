@@ -1,675 +1,1150 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
-import { useRouter } from "next/navigation";
-import { useStore } from "@/lib/store";
-import { Category } from "@/lib/types";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
+import { bulkCreateTransactions, createTransaction } from "@/lib/actions";
+import { cairoDate } from "@/lib/finance";
+import {
+  listDeviceDrafts,
+  openDeviceDraft,
+  writeDeviceDraft,
+} from "@/lib/device-draft";
 import { useTranslation } from "@/lib/i18n/context";
+import { useStore } from "@/lib/store";
+import { DEFAULT_CATEGORIES } from "@/lib/types";
+import { displayDate, Icon, PageHeading } from "@/components/ui/Daftar";
+import {
+  ExpenseFields,
+  type ExpenseFieldsValue,
+} from "@/components/ui/ExpenseFields";
+import { LoadingRows, SyncError } from "@/components/ui/LedgerViews";
 
-type ExpenseData = {
-  Amount: number;
-  Description: string;
-  Category: Category;
-  Date: string;
+type Mode = "manual" | "voice";
+type Draft = ExpenseFieldsValue & {
+  mode: Mode;
+  items: ExpenseFieldsValue[];
+  transcript: string;
+  operationKey: string;
+  attempted: boolean;
+  ledger?: { ownerId: string; currency: string };
+};
+type Stage =
+  | "idle"
+  | "permission"
+  | "recording"
+  | "transcribing"
+  | "extracting";
+type Message = { text: string; keyNeeded?: boolean };
+type DraftItem = {
+  Amount?: number | null;
+  Description?: string;
+  Category?: string;
+  Date?: string;
+  DateNeedsReview?: boolean;
 };
 
-type ProcessingStep = null | "transcribing" | "extracting";
-
-const categoryTranslations: Record<string, string> = {
-  Food: "أكل وشرب 🍔",
-  Transportation: "مواصلات وأوبر 🚗",
-  Lifestyle: "خروجات وحياة ☕",
-  "Not a necessity": "كماليات وفرفشة ✨",
-  Sadqa: "صدقة وخير 🤲",
-  "Not Settled": "معلقة ⏳",
-  Instalments: "أقساط 💳",
-  Bills: "فواتير واشتراكات 🧾",
-  "Gam'eya": "جمعيات 👥",
-  Pharmacy: "صيدلية وعلاج 💊",
-  Groceries: "سوبرماركت 🛒",
-};
-
-const getAudioMimeConfig = () => {
-  if (typeof window === "undefined" || typeof MediaRecorder === "undefined") {
-    return { mimeType: "audio/webm", ext: "webm" };
+function blankDraft(category = ""): Draft {
+  return {
+    amount: "",
+    description: "",
+    category,
+    date: cairoDate(),
+    mode: "voice",
+    items: [],
+    transcript: "",
+    operationKey: "",
+    attempted: false,
+  };
+}
+function readDraft(raw: string | null, category: string) {
+  const fresh = blankDraft(category);
+  try {
+    if (!raw) return fresh;
+    const saved = JSON.parse(raw);
+    if (!saved || typeof saved !== "object") return fresh;
+    const fields = (row: Partial<ExpenseFieldsValue>) => ({
+      amount: typeof row.amount === "string" ? row.amount : "",
+      description: typeof row.description === "string" ? row.description : "",
+      category: typeof row.category === "string" ? row.category : category,
+      date:
+        row.date === ""
+          ? ""
+          : typeof row.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(row.date)
+            ? row.date
+            : fresh.date,
+    });
+    return {
+      ...fields(saved),
+      mode: saved.mode === "voice" ? ("voice" as const) : ("manual" as const),
+      items: Array.isArray(saved.items)
+        ? saved.items
+            .filter((r: unknown) => r && typeof r === "object")
+            .map(fields)
+        : [],
+      transcript: typeof saved.transcript === "string" ? saved.transcript : "",
+      operationKey:
+        typeof saved.operationKey === "string" ? saved.operationKey : "",
+      attempted: saved.attempted === true,
+      ledger:
+        typeof saved.ledger?.ownerId === "string" &&
+        typeof saved.ledger?.currency === "string"
+          ? { ownerId: saved.ledger.ownerId, currency: saved.ledger.currency }
+          : undefined,
+    };
+  } catch {
+    return fresh;
   }
-  const candidates = [
-    { mimeType: "audio/webm;codecs=opus", ext: "webm" },
-    { mimeType: "audio/webm", ext: "webm" },
-    { mimeType: "audio/mp4", ext: "mp4" },
-    { mimeType: "audio/aac", ext: "aac" },
-    { mimeType: "audio/ogg;codecs=opus", ext: "ogg" },
-    { mimeType: "audio/wav", ext: "wav" },
-  ];
-  for (const c of candidates) {
-    try {
-      if (MediaRecorder.isTypeSupported(c.mimeType)) {
-        return c;
+}
+function withKey(draft: Draft) {
+  return draft.operationKey
+    ? draft
+    : { ...draft, operationKey: crypto.randomUUID() };
+}
+function meaningful(draft: Draft) {
+  return Boolean(
+    draft.amount ||
+      draft.description ||
+      draft.items.length ||
+      draft.transcript ||
+      draft.attempted,
+  );
+}
+
+function AddContent() {
+  const { userId, loading } = useStore();
+  const { isRTL: ar } = useTranslation();
+  const params = useSearchParams();
+  const requested = params.get("category");
+  const category = requested === "Sadqa" ? requested : "";
+  const mode = params.get("mode");
+  const initialMode = category
+    ? "manual"
+    : mode === "manual" || mode === "voice"
+      ? mode
+      : undefined;
+  if (!userId)
+    return (
+      <main className="page page-narrow">
+        <PageHeading title={ar ? "سجّل مصروف" : "Add an expense"} />
+        <p role="status" className="muted">
+          {loading
+            ? ar
+              ? "بنفتح الدفتر…"
+              : "Opening your ledger…"
+            : ar
+              ? "سجّل الدخول علشان تفتح مسوداتك."
+              : "Sign in to open your drafts."}
+        </p>
+      </main>
+    );
+  return (
+    <EntryEditor
+      key={[userId, category, initialMode].join("/")}
+      owner={userId}
+      initialCategory={category}
+      initialMode={initialMode}
+    />
+  );
+}
+export default function AddPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="page page-narrow">
+          <LoadingRows />
+        </main>
       }
-    } catch {
-      // Continue next candidate
+    >
+      <AddContent />
+    </Suspense>
+  );
+}
+
+function EntryEditor({
+  owner,
+  initialCategory,
+  initialMode,
+}: {
+  owner: string;
+  initialCategory: string;
+  initialMode?: Mode;
+}) {
+  const { overview, mutate, error: accountError, refresh } = useStore();
+  const { isRTL: ar, language } = useTranslation();
+  const w = (en: string, arabic: string) => (ar ? arabic : en);
+  const allowed = overview?.categories
+    .filter((c) => !c.archived)
+    .map((c) => c.name) || [...DEFAULT_CATEGORIES];
+  const currency = overview?.currency || "";
+  const [initialSlot] = useState(() => {
+    const first = openDeviceDraft(owner);
+    if ((initialCategory || initialMode) && first.raw) {
+      const existing = readDraft(first.raw, "");
+      if (
+        meaningful(existing) &&
+        ((initialCategory && existing.category !== initialCategory) ||
+          (initialMode && existing.mode !== initialMode))
+      ) {
+        return openDeviceDraft(
+          owner,
+          "masareef:draft:" + owner + ":" + crypto.randomUUID(),
+        );
+      }
     }
-  }
-  return { mimeType: "", ext: "webm" };
-};
-
-export default function AddExpensePage() {
-  const router = useRouter();
-  const { state, addTransaction, addBatchTransactions } = useStore();
-  const { t, language, setLanguage } = useTranslation();
-
-  const [isRecording, setIsRecording] = useState(false);
-  const [processingStep, setProcessingStep] = useState<ProcessingStep>(null);
-  const [expenseData, setExpenseData] = useState<ExpenseData | null>(null);
-  const [batchItems, setBatchItems] = useState<ExpenseData[] | null>(null);
-  const [mode, setMode] = useState<"voice" | "manual">("voice");
-  const [error, setError] = useState<string | null>(null);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
-
-  // Manual Form State
-  const [manualAmount, setManualAmount] = useState("");
-  const [manualDesc, setManualDesc] = useState("");
-  const [manualCat, setManualCat] = useState<Category>("Food");
-  const [manualDate, setManualDate] = useState(() => new Date().toISOString().split("T")[0]);
-
-  const mediaRecorder = useRef<MediaRecorder | null>(null);
-  const audioChunks = useRef<BlobPart[]>([]);
-  const activeExtRef = useRef<string>("webm");
-
-  // Rotating inspiration prompts
-  const samplePrompts = language === "ar-eg" ? [
-    { text: '"50 جنيه فطار في الشغل"', sub: "يصنفها تلقائياً في فئة الأكل والشرب 🍔" },
-    { text: '"120 جنيه سوبرماركت كارفور"', sub: "تُسجل في فئة البقالة مع التاج 🛒" },
-    { text: '"دفعت 80 جنيه بنزين للموتوسيكل"', sub: "تحول اللهجة العامية فوراً للمواصلات 🚗" },
-    { text: '"30 جنيه صدقة في الجامع"', sub: "تُضاف لمخصصات البركة والخير 🤲" },
-    { text: '"150 جنيه صيدلية علاج ومسكن"', sub: "تُصنف في فئة الصحة والصيدلية 💊" }
-  ] : [
-    { text: '"50 pounds for lunch today"', sub: "Categorizes automatically to Dining" },
-    { text: '"120 EGP grocery at Carrefour"', sub: "Categorizes to Supplies & tagged Carrefour" },
-    { text: '"دفعت 80 جنيه بنزين"', sub: "Auto-converts Arabic dialect to Transportation" },
-    { text: '"30 EGP Sadqa at the mosque"', sub: "Allocates to Faith & Goodwill reserve" },
-    { text: '"150 pounds pharmacy medicine"', sub: "Categorizes to Health & Family" }
-  ];
-
-  const [promptIdx, setPromptIdx] = useState(0);
+    return first;
+  });
+  const slot = useRef(initialSlot);
+  const [otherDrafts, setOtherDrafts] = useState(() =>
+    listDeviceDrafts(owner, initialSlot.key),
+  );
+  const [draft, setDraft] = useState<Draft>(() => {
+    const existing = readDraft(initialSlot.raw, initialCategory);
+    return initialMode && !meaningful(existing)
+      ? {
+          ...existing,
+          mode: initialMode,
+          category: initialCategory || existing.category,
+        }
+      : existing;
+  });
+  const [stage, setStage] = useState<Stage>("idle");
+  const [seconds, setSeconds] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [online, setOnline] = useState(true);
+  const [error, setError] = useState<Message | null>(null);
+  const [saved, setSaved] = useState(0);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [storageFailed, setStorageFailed] = useState(false);
+  const recorder = useRef<MediaRecorder | null>(null);
+  const stream = useRef<MediaStream | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const deviceRun = useRef(0);
+  const startedAt = useRef(0);
+  const lock = useRef(false);
+  const starting = useRef(false);
+  const stillHere = useRef(true);
+  const formRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      setPromptIdx((prev) => (prev + 1) % samplePrompts.length);
-    }, 4200);
-    return () => clearInterval(timer);
-  }, [samplePrompts.length]);
+    stillHere.current = true;
+    const generation = deviceRun;
+    const syncNetwork = () => setOnline(navigator.onLine);
+    const syncDrafts = (event: StorageEvent) => {
+      if (!event.key || event.key.startsWith("masareef:draft:" + owner)) {
+        setOtherDrafts(listDeviceDrafts(owner, slot.current.key));
+      }
+    };
+    syncNetwork();
+    window.addEventListener("online", syncNetwork);
+    window.addEventListener("offline", syncNetwork);
+    window.addEventListener("storage", syncDrafts);
+    return () => {
+      stillHere.current = false;
+      generation.current++;
+      request.current?.abort();
+      const active = recorder.current;
+      if (active) {
+        active.onstop = null;
+        active.ondataavailable = null;
+        if (active.state !== "inactive") active.stop();
+      }
+      stream.current?.getTracks().forEach((track) => track.stop());
+      window.removeEventListener("online", syncNetwork);
+      window.removeEventListener("offline", syncNetwork);
+      window.removeEventListener("storage", syncDrafts);
+    };
+  }, [owner]);
 
-  const showToast = (msg: string) => {
-    setToastMsg(msg);
-    setTimeout(() => setToastMsg(null), 3000);
-  };
-
-  const startRecording = async () => {
-    setError(null);
+  function persist(next: Draft) {
+    const nextDraft = meaningful(next) ? withKey(next) : next;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const config = getAudioMimeConfig();
-      activeExtRef.current = config.ext;
-      const options: MediaRecorderOptions = config.mimeType ? { mimeType: config.mimeType } : {};
-
-      try {
-        mediaRecorder.current = new MediaRecorder(stream, options);
-      } catch {
-        mediaRecorder.current = new MediaRecorder(stream);
-      }
-
-      audioChunks.current = [];
-
-      mediaRecorder.current.ondataavailable = (e) => {
-        if (e.data.size > 0) {
-          audioChunks.current.push(e.data);
-        }
-      };
-
-      mediaRecorder.current.onstop = async () => {
-        const actualType = mediaRecorder.current?.mimeType || config.mimeType || "audio/webm";
-        const audioBlob = new Blob(audioChunks.current, { type: actualType });
-        await processAudio(audioBlob, activeExtRef.current);
-      };
-
-      mediaRecorder.current.start();
-      setIsRecording(true);
-    } catch (err) {
-      console.error("Error accessing microphone:", err);
-      setError(language === "ar-eg" ? "تعذر الوصول للميكروفون. يرجى منح الإذن." : "Microphone access denied. Please grant permission.");
-    }
-  };
-
-  const stopRecording = () => {
-    if (mediaRecorder.current && isRecording) {
-      mediaRecorder.current.stop();
-      mediaRecorder.current.stream.getTracks().forEach((track) => track.stop());
-      setIsRecording(false);
-      setProcessingStep("transcribing");
-    }
-  };
-
-  const processAudio = async (blob: Blob, ext: string = "webm") => {
-    setError(null);
-    try {
-      const formData = new FormData();
-      formData.append("file", blob, `recording.${ext}`);
-      formData.append("language", language === "ar-eg" ? "ar" : "en");
-
-      setProcessingStep("transcribing");
-      const transcribeRes = await fetch("/api/transcribe", {
-        method: "POST",
-        body: formData,
-      });
-      const transcribeData = await transcribeRes.json();
-      if (!transcribeRes.ok) {
-        throw new Error(transcribeData.error ?? "Transcription failed");
-      }
-
-      const text = transcribeData.text as string;
-      if (!text || text.trim().length === 0) {
-        throw new Error(language === "ar-eg" ? "لم نتمكن من سماع صوتك.. جرّب مرة ثانية!" : "Could not hear voice. Please try again!");
-      }
-
-      setProcessingStep("extracting");
-      const extractRes = await fetch("/api/extract", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text,
-          currency: state.currency,
-          language: language === "ar-eg" ? "ar" : "en"
-        }),
-      });
-      const extractData = await extractRes.json();
-      if (!extractRes.ok) {
-        throw new Error(extractData.error ?? "Extraction failed");
-      }
-
-      const rawItems: Array<{ Amount?: number; Description?: string; Category?: string }> =
-        Array.isArray(extractData.Items) ? extractData.Items : [];
-
-      const parsedItems: ExpenseData[] = rawItems
-        .filter((it) => Number(it.Amount) > 0)
-        .map((it) => ({
-          Amount: Number(it.Amount),
-          Description: it.Description || text,
-          Category: (state.categories.includes(it.Category || "")
-            ? it.Category
-            : "Food") as Category,
-          Date: new Date().toISOString(),
-        }));
-
-      if (parsedItems.length > 1) {
-        setBatchItems(parsedItems);
-        setExpenseData(null);
-      } else if (parsedItems.length === 1) {
-        setExpenseData(parsedItems[0]);
-        setBatchItems(null);
-      } else {
-        setExpenseData({
-          Amount: Number(extractData.Amount) || 0,
-          Description: extractData.Description || text,
-          Category: (state.categories.includes(extractData.Category)
-            ? extractData.Category
-            : "Food") as Category,
-          Date: new Date().toISOString(),
-        });
-        setBatchItems(null);
-      }
-
-      setProcessingStep(null);
-      showToast(language === "ar-eg" ? "تم استخراج المعاملة بنجاح ✨" : "Voice parsed successfully ✨");
-    } catch (err) {
-      console.error("processAudio error:", err);
-      setError(
-        err instanceof Error
-          ? err.message
-          : language === "ar-eg"
-          ? "حدث خطأ في معالجة الصوت.. جرّب تاني!"
-          : "Error processing audio. Please try again!"
+      slot.current = writeDeviceDraft(
+        owner,
+        slot.current,
+        meaningful(nextDraft) ? JSON.stringify(nextDraft) : null,
       );
-      setProcessingStep(null);
+      setOtherDrafts(listDeviceDrafts(owner, slot.current.key));
+      setStorageFailed(false);
+    } catch {
+      setStorageFailed(true);
     }
-  };
-
-  const quickLog = async (cat: Category, defaultDesc: string) => {
-    const amountStr = prompt(
-      language === "ar-eg"
-        ? `كم دفعت في ${categoryTranslations[cat] || cat}؟`
-        : `How much did you spend on ${cat}?`,
-      "50"
-    );
-    if (!amountStr) return;
-    const amt = parseFloat(amountStr);
-    if (isNaN(amt) || amt <= 0) return;
-
-    await addTransaction({
-      date: new Date().toISOString(),
-      amount: amt,
-      description: defaultDesc,
-      category: cat,
+    setDraft(nextDraft);
+  }
+  function selectDraft(key: string) {
+    slot.current = openDeviceDraft(owner, key);
+    setDraft(readDraft(slot.current.raw, initialCategory));
+    setOtherDrafts(listDeviceDrafts(owner, key));
+    setError(null);
+    setSaved(0);
+    setConfirmDiscard(false);
+  }
+  function change(patch: Partial<Draft>) {
+    setSaved(0);
+    setError(null);
+    persist({
+      ...draft,
+      ...patch,
+      attempted: false,
+      operationKey: "",
+      ledger: undefined,
     });
-    showToast(language === "ar-eg" ? `تم تسجيل ${amt} ${state.currency} في ${categoryTranslations[cat] || cat}` : `Logged ${amt} ${state.currency} to ${cat}`);
-  };
+  }
+  function cancelRecording() {
+    deviceRun.current++;
+    starting.current = false;
+    request.current?.abort();
+    const active = recorder.current;
+    if (active) {
+      active.onstop = null;
+      active.ondataavailable = null;
+      if (active.state !== "inactive") active.stop();
+    }
+    stream.current?.getTracks().forEach((track) => track.stop());
+    stream.current = null;
+    recorder.current = null;
+    setStage("idle");
+  }
+  useEffect(() => {
+    if (stage !== "recording") return;
+    const timer = setInterval(() => {
+      const elapsed = Math.floor((Date.now() - startedAt.current) / 1000);
+      setSeconds(elapsed);
+      if (elapsed >= 60 && recorder.current?.state === "recording")
+        recorder.current.stop();
+    }, 300);
+    return () => clearInterval(timer);
+  }, [stage]);
 
-  const handleSaveSingle = async () => {
-    if (!expenseData) return;
-    if (!Number.isFinite(expenseData.Amount) || expenseData.Amount <= 0) return;
-
-    await addTransaction({
-      date: expenseData.Date,
-      amount: expenseData.Amount,
-      description: expenseData.Description.trim() || "Expense",
-      category: expenseData.Category,
+  async function extract(
+    text: string,
+    base: Draft,
+    controller: AbortController,
+  ) {
+    setStage("extracting");
+    const response = await fetch("/api/extract", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        currency,
+        language: language === "ar-eg" ? "ar" : "en",
+        date: cairoDate(),
+      }),
+      signal: controller.signal,
     });
+    if (!response.ok) throw await failure(response);
+    const result = await response.json();
+    if (controller.signal.aborted || !stillHere.current) return;
+    const items: DraftItem[] = Array.isArray(result.Items) ? result.Items : [];
+    const rows = items.map((item) => ({
+      amount:
+        typeof item.Amount === "number" && item.Amount > 0
+          ? String(item.Amount)
+          : "",
+      description:
+        typeof item.Description === "string" ? item.Description : text,
+      category: allowed.includes(item.Category || "")
+        ? item.Category!
+        : "Not Settled",
+      date: item.DateNeedsReview
+        ? ""
+        : typeof item.Date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.Date)
+          ? item.Date
+          : cairoDate(),
+    }));
+    persist({
+      ...base,
+      mode: "voice",
+      items: rows.length
+        ? rows
+        : [
+            {
+              amount: "",
+              description: text,
+              category: "Not Settled",
+              date: cairoDate(),
+            },
+          ],
+      transcript: text,
+      operationKey: "",
+      attempted: false,
+    });
+    setStage("idle");
+  }
 
-    setExpenseData(null);
-    showToast(language === "ar-eg" ? "تم حفظ المعاملة بنجاح ✅" : "Expense saved successfully ✅");
-    setTimeout(() => router.push("/"), 800);
-  };
-
-  const handleSaveBatch = async () => {
-    if (!batchItems || batchItems.length === 0) return;
-    await addBatchTransactions(
-      batchItems.map((b) => ({
-        date: b.Date,
-        amount: b.Amount,
-        description: b.Description.trim() || "Expense",
-        category: b.Category,
-      }))
-    );
-    setBatchItems(null);
-    showToast(language === "ar-eg" ? `تم حفظ ${batchItems.length} مصاريف بنجاح ✅` : `Saved ${batchItems.length} expenses ✅`);
-    setTimeout(() => router.push("/"), 800);
-  };
-
-  const handleManualSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const amt = parseFloat(manualAmount);
-    if (isNaN(amt) || amt <= 0) {
-      setError(language === "ar-eg" ? "يرجى كتابة مبلغ صحيح" : "Please enter a valid amount");
+  async function failure(response: Response): Promise<Message> {
+    const payload = await response.json().catch(() => ({}));
+    if (payload.code === "missing_key")
+      return {
+        keyNeeded: true,
+        text: w(
+          "Connect a voice provider in Account, or type this expense.",
+          "اربط خدمة الصوت من حسابك، أو اكتب المصروف.",
+        ),
+      };
+    if (response.status === 401)
+      return {
+        text: w(
+          "Your session expired. Sign in again to process voice notes.",
+          "انتهت جلستك. سجّل دخولك تاني علشان تكمل.",
+        ),
+      };
+    if (response.status === 415)
+      return {
+        text: w(
+          "That recording format is unsupported on this device. Try typing.",
+          "صيغة التسجيل مش مدعومة على الجهاز ده. جرّب الكتابة.",
+        ),
+      };
+    if (response.status === 422 && payload.code === "no_expense")
+      return {
+        text: w(
+          "No expense was detected in that note. Edit the transcript or type it manually.",
+          "ملقيناش مصروف واضح في التسجيل. عدّل النص أو اكتب المصروف.",
+        ),
+      };
+    if (response.status === 400)
+      return {
+        text: w(
+          "Enter a clearer note before extracting.",
+          "اكتب أو سجّل ملاحظة أوضح قبل الاستخراج.",
+        ),
+      };
+    if (response.status === 413)
+      return {
+        text: w(
+          "That recording is too large. Try a shorter note.",
+          "التسجيل كبير. جرّب تسجيل أقصر.",
+        ),
+      };
+    if (response.status === 429)
+      return {
+        text: w(
+          "Too many requests. Give it a moment and try again.",
+          "في طلبات كتير. استنى شوية وجرّب تاني.",
+        ),
+      };
+    return {
+      text: w(
+        "Voice processing is unavailable. You can retry or type the expense.",
+        "معالجة الصوت مش متاحة. تقدر تجرّب تاني أو تكتب المصروف.",
+      ),
+    };
+  }
+  function handleVoiceError(reason: unknown, controller: AbortController) {
+    if (!stillHere.current || controller.signal.aborted) return;
+    const message =
+      reason && typeof reason === "object" && "text" in reason
+        ? (reason as Message)
+        : {
+            text: w(
+              "Could not connect. Your draft is still here.",
+              "مقدرناش نتصل. المسودة لسه موجودة.",
+            ),
+          };
+    setError(message);
+    setStage("idle");
+  }
+  async function processClip(blob: Blob, name: string) {
+    if (!stillHere.current) return;
+    if (!blob.size || blob.size > 4_000_000) {
+      setError({
+        text: w(
+          "Use a shorter recording or type the expense.",
+          "جرّب تسجيل أقصر أو اكتب المصروف.",
+        ),
+      });
+      setStage("idle");
       return;
     }
-
-    await addTransaction({
-      date: new Date(manualDate).toISOString(),
-      amount: amt,
-      description: manualDesc.trim() || "Expense",
-      category: manualCat,
-    });
-
-    setManualAmount("");
-    setManualDesc("");
-    showToast(language === "ar-eg" ? "تم حفظ المعاملة يدوياً ✅" : "Expense saved manually ✅");
-    setTimeout(() => router.push("/"), 800);
-  };
-
+    const controller = new AbortController();
+    request.current = controller;
+    setStage("transcribing");
+    try {
+      const body = new FormData();
+      body.set("file", blob, name);
+      body.set("language", "auto");
+      const response = await fetch("/api/transcribe", {
+        method: "POST",
+        body,
+        signal: controller.signal,
+      });
+      if (!response.ok) throw await failure(response);
+      const { text } = await response.json();
+      if (controller.signal.aborted || !stillHere.current) return;
+      if (typeof text !== "string" || !text.trim())
+        throw {
+          text: w(
+            "We could not hear an expense. Try again or type it.",
+            "مسمعناش مصروف واضح. جرّب تاني أو اكتبه.",
+          ),
+        };
+      const base = {
+        ...draft,
+        transcript: text,
+        items: [],
+        mode: "voice" as const,
+        operationKey: "",
+        attempted: false,
+      };
+      persist(base);
+      await extract(text, base, controller);
+    } catch (reason) {
+      handleVoiceError(reason, controller);
+    }
+  }
+  async function record() {
+    if (
+      starting.current ||
+      stage !== "idle" ||
+      recorder.current?.state === "recording"
+    )
+      return;
+    setSaved(0);
+    setError(null);
+    if (
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      setError({
+        text: w(
+          "This browser cannot record audio. Use Type to enter the expense.",
+          "المتصفح مش بيدعم التسجيل. اختار كتابة وسجّل المصروف.",
+        ),
+      });
+      return;
+    }
+    starting.current = true;
+    const run = ++deviceRun.current;
+    setStage("permission");
+    let granted: MediaStream | null = null;
+    try {
+      granted = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!stillHere.current || run !== deviceRun.current) {
+        granted.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      stream.current = granted;
+      const mime = [
+        "audio/webm;codecs=opus",
+        "audio/mp4",
+        "audio/ogg;codecs=opus",
+        "audio/webm",
+      ].find((t) => MediaRecorder.isTypeSupported(t));
+      let active: MediaRecorder;
+      try {
+        active = new MediaRecorder(
+          granted,
+          mime ? { mimeType: mime, audioBitsPerSecond: 64000 } : undefined,
+        );
+      } catch {
+        active = new MediaRecorder(granted);
+      }
+      const parts: Blob[] = [];
+      let size = 0;
+      active.ondataavailable = (e) => {
+        if (e.data.size) {
+          parts.push(e.data);
+          size += e.data.size;
+        }
+        if (size >= 3_800_000 && active.state === "recording") active.stop();
+      };
+      active.onstop = () => {
+        granted?.getTracks().forEach((t) => t.stop());
+        recorder.current = null;
+        stream.current = null;
+        if (!stillHere.current || run !== deviceRun.current) return;
+        const type = active.mimeType || mime || parts[0]?.type || "audio/webm";
+        void processClip(
+          new Blob(parts, { type }),
+          "expense." +
+            (type.includes("mp4")
+              ? "mp4"
+              : type.includes("ogg")
+                ? "ogg"
+                : "webm"),
+        );
+      };
+      active.onerror = () => {
+        if (!stillHere.current) return;
+        cancelRecording();
+        setError({
+          text: w(
+            "Recording stopped. Try again or type the expense.",
+            "التسجيل وقف. جرّب تاني أو اكتب المصروف.",
+          ),
+        });
+      };
+      recorder.current = active;
+      if ((active.mimeType || mime || "").includes("mp4")) active.start();
+      else active.start(350);
+      startedAt.current = Date.now();
+      setSeconds(0);
+      setStage("recording");
+    } catch (err) {
+      granted?.getTracks().forEach((t) => t.stop());
+      stream.current = null;
+      recorder.current = null;
+      if (stillHere.current && run === deviceRun.current) {
+        const denied =
+          err instanceof DOMException &&
+          (err.name === "NotAllowedError" || err.name === "PermissionDeniedError");
+        setError({
+          text: denied
+            ? w(
+                "Microphone permission was denied. Allow access or use Type.",
+                "إذن المايك مرفوض. اسمح بالمايك أو اختار كتابة.",
+              )
+            : w(
+                "Microphone unavailable on this device. Use Type instead.",
+                "المايك مش متاح على الجهاز ده. اختار كتابة.",
+              ),
+        });
+        setStage("idle");
+      }
+    } finally {
+      if (run === deviceRun.current) starting.current = false;
+    }
+  }
+  async function retryText() {
+    if (stage !== "idle") return;
+    const clean = draft.transcript.trim();
+    if (!clean) {
+      setError({
+        text: w(
+          "Enter a note before extracting.",
+          "اكتب ملاحظة الأول قبل استخراج المصاريف.",
+        ),
+      });
+      return;
+    }
+    setError(null);
+    const controller = new AbortController();
+    request.current = controller;
+    try {
+      await extract(clean, draft, controller);
+    } catch (reason) {
+      handleVoiceError(reason, controller);
+    }
+  }
+  function switchMode(mode: Mode) {
+    if (draft.attempted || busy || stage !== "idle") return;
+    change({ mode });
+  }
+  const wrongLedger =
+    draft.attempted &&
+    !!currency &&
+    (!draft.ledger ||
+      draft.ledger.ownerId !== owner ||
+      draft.ledger.currency !== currency);
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    if (lock.current || wrongLedger || !formRef.current?.reportValidity())
+      return;
+    const rows = draft.mode === "manual" ? [draft] : draft.items;
+    if (
+      !rows.length ||
+      rows.some(
+        (row) =>
+          !row.description.trim() ||
+          !row.category ||
+          !(Number(row.amount) > 0) ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(row.date),
+      )
+    ) {
+      setError({
+        text: w(
+          "Enter an amount, a description, a category and a valid date for every expense.",
+          "اكتب المبلغ والوصف والفئة وتاريخ صحيح لكل مصروف.",
+        ),
+      });
+      return;
+    }
+    if (!currency && navigator.onLine) {
+      setError({
+        text: w(
+          "Wait for your account currency to load before saving.",
+          "استنى لحد ما عملة الدفتر تتحمّل قبل الحفظ.",
+        ),
+      });
+      return;
+    }
+    if (!navigator.onLine) {
+      setError({
+        text: w(
+          "Reconnect to save. The draft stays on this device.",
+          "اتصل بالإنترنت علشان تحفظ. المسودة موجودة على الجهاز.",
+        ),
+      });
+      return;
+    }
+    const unavailable = rows.find((row) => !allowed.includes(row.category));
+    if (!draft.attempted && unavailable) {
+      setError({
+        text: w(
+          "The category “" +
+            unavailable.category +
+            "” was archived. Choose an active category before saving.",
+          "الفئة «" +
+            unavailable.category +
+            "» اتأرشفت. اختار فئة متاحة قبل الحفظ.",
+        ),
+      });
+      return;
+    }
+    const ledger =
+      draft.attempted && draft.ledger
+        ? draft.ledger
+        : { ownerId: owner, currency };
+    const submitting = { ...withKey(draft), attempted: true, ledger };
+    persist(submitting);
+    lock.current = true;
+    setBusy(true);
+    setError(null);
+    const data = rows.map((row) => ({
+      amount: Number(row.amount),
+      date: row.date,
+      description: row.description.trim(),
+      category: row.category,
+    }));
+    try {
+      await mutate((context) => {
+        if (
+          context.ownerId !== ledger.ownerId ||
+          context.currency !== ledger.currency
+        ) {
+          throw new Error("The ledger changed");
+        }
+        return data.length === 1
+          ? createTransaction(data[0], submitting.operationKey, ledger).then(
+              () => undefined,
+            )
+          : bulkCreateTransactions(data, submitting.operationKey, ledger).then(
+              () => undefined,
+            );
+      });
+      if (stillHere.current) {
+        const otherMode =
+          submitting.mode === "voice" &&
+          (submitting.amount || submitting.description)
+            ? {
+                ...submitting,
+                mode: "manual" as const,
+                items: [],
+                transcript: "",
+                attempted: false,
+                operationKey: "",
+                ledger: undefined,
+              }
+            : submitting.mode === "manual" &&
+                (submitting.items.length || submitting.transcript)
+              ? {
+                  ...blankDraft(),
+                  mode: "voice" as const,
+                  items: submitting.items,
+                  transcript: submitting.transcript,
+                }
+              : { ...blankDraft(), mode: submitting.mode };
+        persist(otherMode);
+        setSaved(data.length);
+        setConfirmDiscard(false);
+      }
+    } catch (err) {
+      if (stillHere.current) {
+        const deterministic =
+          err instanceof Error &&
+          /The ledger changed|available category|Unsupported precision|Confirm your ledger currency|account or currency changed/i.test(
+            err.message,
+          );
+        if (deterministic) {
+          persist({
+            ...submitting,
+            attempted: false,
+            operationKey: "",
+            ledger: undefined,
+          });
+          setError({ text: err.message });
+        } else {
+          setError({
+            text: w(
+              "Save could not be confirmed. Retry this same entry, or check your ledger.",
+              "مقدرناش نأكد الحفظ. جرّب نفس العملية تاني أو راجع الدفتر.",
+            ),
+          });
+        }
+      }
+    } finally {
+      if (stillHere.current) setBusy(false);
+      lock.current = false;
+    }
+  }
+  const frozen = busy || draft.attempted;
+  const note = w(
+    "Your manual draft stays on this device until you save.",
+    "المسودة بتفضل على الجهاز لحد ما تحفظها.",
+  );
+  const voiceReady = draft.mode === "voice" && draft.items.length > 0;
   return (
-    <main className="flex flex-col relative w-full pt-20 pb-32 bg-surface select-none">
-      <div className="flex flex-col w-full px-4 pb-8 overflow-hidden relative">
-        {/* Ambient Glows */}
-        <div className="absolute -top-10 left-1/2 -translate-x-1/2 w-72 h-72 rounded-full bg-primary-container/10 blur-[90px] pointer-events-none"></div>
-        <div className="absolute bottom-20 -right-16 w-60 h-60 rounded-full bg-secondary/10 blur-[80px] pointer-events-none"></div>
-
-        {/* Top Feature Ribbon */}
-        <div className="flex items-center justify-between mt-1 mb-4">
-          <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container-high text-on-surface border border-white/5">
-            <span className="w-2 h-2 rounded-full bg-primary-fixed animate-ping"></span>
-            <span className="font-label-sm text-label-sm tracking-wider uppercase text-primary font-semibold">
-              {processingStep === "transcribing"
-                ? (language === "ar-eg" ? "جاري تحويل الصوت..." : "Transcribing Voice...")
-                : processingStep === "extracting"
-                ? (language === "ar-eg" ? "جاري استخراج البيانات..." : "Extracting Entities...")
-                : (language === "ar-eg" ? "المستمع الذكي AI" : "AI Neural Listener")}
-            </span>
-          </div>
-
-          <button
-            onClick={() => setLanguage(language === "ar-eg" ? "en" : "ar-eg")}
-            className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container-low text-on-surface-variant hover:text-on-surface border border-white/5 transition-colors"
-          >
-            <span className="material-symbols-outlined text-[15px] text-secondary">translate</span>
-            <span className="font-label-sm text-label-sm font-semibold">
-              {language === "ar-eg" ? "مصري 🇪🇬" : "EN 🇬🇧"}
-            </span>
-          </button>
-        </div>
-
-        {/* Voice Pacing Radar & Prompt Carousel */}
-        <div className="flex flex-col items-center text-center mt-1 mb-6">
-          <span className="font-label-md text-label-md text-on-surface-variant uppercase tracking-widest mb-1.5">
-            {language === "ar-eg" ? "رادار التسجيل الصوتي" : "Voice Pacing Radar"}
-          </span>
-          <h2 className="font-headline-sm text-headline-sm text-on-surface font-semibold">
-            {language === "ar-eg" ? "قل مثلاً:" : "Say something like..."}
-          </h2>
-
-          <div className="mt-3 px-5 py-3 rounded-2xl bg-surface-container-low/90 backdrop-blur-md shadow-lg max-w-sm w-full border border-white/5 transition-all duration-500">
-            <p className="font-title-md text-title-md text-primary font-medium tracking-tight italic">
-              {samplePrompts[promptIdx].text}
-            </p>
-            <span className="font-body-sm text-body-sm text-on-surface-variant block mt-1">
-              {samplePrompts[promptIdx].sub}
-            </span>
-          </div>
-        </div>
-
-        {/* Radial Voice Trigger Interface */}
-        <div className="relative flex flex-col items-center justify-center my-4 py-6">
-          {/* Outer Pulsing Rings */}
-          <div className={`absolute w-64 h-64 rounded-full bg-primary-container/5 ${isRecording ? "animate-pulse scale-110" : ""}`}></div>
-          <div className={`absolute w-52 h-52 rounded-full bg-primary-container/10 ${isRecording ? "animate-ping" : ""}`} style={{ animationDuration: "2.5s" }}></div>
-          <div className="absolute w-40 h-40 rounded-full bg-surface-container-high shadow-2xl border border-white/5"></div>
-
-          {/* Central Button */}
-          <button
-            onClick={isRecording ? stopRecording : startRecording}
-            disabled={processingStep !== null}
-            aria-label={isRecording ? "Stop Recording" : "Start Voice Recording"}
-            className={`relative z-10 w-28 h-28 rounded-full bg-gradient-to-tr from-primary-fixed-dim via-primary-container to-primary flex items-center justify-center shadow-[0_0_36px_rgba(0,245,160,0.45)] hover:scale-105 active:scale-95 transition-all duration-200 ${
-              isRecording ? "scale-105 ring-4 ring-primary-container/50" : ""
-            }`}
-          >
-            <div className="w-24 h-24 rounded-full bg-surface flex flex-col items-center justify-center gap-1.5 overflow-hidden relative">
-              {/* Waveform Dock */}
-              <div className="flex items-center gap-1 h-6">
-                <span className={`w-1 rounded-full bg-primary-container transition-all duration-150 ${isRecording ? "wave-bar-animated" : "h-3"}`}></span>
-                <span className={`w-1 rounded-full bg-primary-container transition-all duration-150 ${isRecording ? "wave-bar-animated" : "h-5"}`}></span>
-                <span className={`w-1 rounded-full bg-primary transition-all duration-150 ${isRecording ? "wave-bar-animated" : "h-6"}`}></span>
-                <span className={`w-1 rounded-full bg-primary-container transition-all duration-150 ${isRecording ? "wave-bar-animated" : "h-4"}`}></span>
-                <span className={`w-1 rounded-full bg-primary-container transition-all duration-150 ${isRecording ? "wave-bar-animated" : "h-2"}`}></span>
-              </div>
-              <span className="material-symbols-outlined text-[28px] text-primary" style={{ fontVariationSettings: "'FILL' 1" }}>
-                {isRecording ? "stop" : "mic"}
-              </span>
-            </div>
-          </button>
-        </div>
-
-        {/* Status Pill */}
-        <div className="flex flex-col items-center px-4 mb-6">
-          <div className="flex items-center gap-2 px-4 py-2 rounded-full bg-surface-container text-on-surface shadow-inner border border-white/5">
-            <span className="material-symbols-outlined text-[18px] text-primary">
-              {isRecording ? "radio_button_checked" : "graphic_eq"}
-            </span>
-            <span className="font-body-md text-body-md text-on-surface tracking-wide">
-              {isRecording
-                ? (language === "ar-eg" ? "استمع الآن.. اضغط للإيقاف" : "Listening now... Tap to stop")
-                : processingStep
-                ? (language === "ar-eg" ? "جاري المعالجة بالذكاء الاصطناعي..." : "Processing audio with AI...")
-                : (language === "ar-eg" ? "اضغط وتحدث بالعربية أو الإنجليزية" : "Tap & speak in English or Arabic (عامية)")}
-            </span>
-          </div>
-          <p className="font-body-sm text-body-sm text-on-surface-variant mt-2 text-center">
-            {language === "ar-eg" ? 'يفهم المقادير العامية بدقة مثل: "ميتين جنيه سوبرماركت"' : 'Understands colloquial amounts, e.g. "ميتين جنيه سوبرماركت"'}
-          </p>
-          {error && (
-            <p className="font-body-sm text-body-sm text-error mt-2 text-center bg-error-container/20 px-3 py-1 rounded-full">
-              {error}
-            </p>
-          )}
-        </div>
-
-        {/* Single Expense Extraction Confirmation Card */}
-        {expenseData && (
-          <div className="mb-6 p-4 rounded-2xl bg-surface-container-high border border-primary/30 shadow-xl animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between mb-3">
-              <span className="font-label-md text-label-md text-primary font-semibold uppercase">
-                {language === "ar-eg" ? "تم التعرف على المصروف" : "Extracted Expense"}
-              </span>
-              <button onClick={() => setExpenseData(null)} className="text-on-surface-variant hover:text-on-surface">
-                <span className="material-symbols-outlined text-[18px]">close</span>
-              </button>
-            </div>
-            <div className="flex items-baseline justify-between mb-3">
-              <input
-                type="number"
-                value={expenseData.Amount}
-                onChange={(e) => setExpenseData({ ...expenseData, Amount: parseFloat(e.target.value) || 0 })}
-                className="bg-transparent font-display-hero-mobile text-display-hero-mobile font-bold text-primary-container focus:outline-none w-36"
-              />
-              <span className="font-title-md text-title-md text-primary">{state.currency}</span>
-            </div>
-            <div className="flex flex-col gap-2 mb-4">
-              <input
-                type="text"
-                value={expenseData.Description}
-                onChange={(e) => setExpenseData({ ...expenseData, Description: e.target.value })}
-                className="bg-surface-container-low px-3 py-2 rounded-xl text-on-surface font-body-md border border-white/5 focus:outline-none focus:ring-1 focus:ring-primary-container"
-                placeholder="Description"
-              />
-              <select
-                value={expenseData.Category}
-                onChange={(e) => setExpenseData({ ...expenseData, Category: e.target.value as Category })}
-                className="bg-surface-container-low px-3 py-2 rounded-xl text-on-surface font-body-md border border-white/5 focus:outline-none"
-              >
-                {state.categories.map((c) => (
-                  <option key={c} value={c} className="bg-surface text-on-surface">
-                    {categoryTranslations[c] || c}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <button
-              onClick={handleSaveSingle}
-              className="w-full py-3 rounded-xl bg-primary-container text-on-primary-container font-headline-sm text-headline-sm font-semibold flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(0,245,160,0.35)] active:scale-95 transition-all"
-            >
-              <span className="material-symbols-outlined text-[20px]">check</span>
-              <span>{language === "ar-eg" ? "تأكيد وحفظ" : "Confirm & Save"}</span>
-            </button>
-          </div>
-        )}
-
-        {/* Batch Multi-Expense Extraction Cards */}
-        {batchItems && batchItems.length > 0 && (
-          <div className="mb-6 p-4 rounded-2xl bg-surface-container-high border border-primary/30 shadow-xl flex flex-col gap-3 animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between">
-              <span className="font-label-md text-label-md text-primary font-semibold uppercase">
-                {language === "ar-eg" ? `تم تقسيم ${batchItems.length} مصاريف منفصلة` : `Extracted ${batchItems.length} distinct expenses`}
-              </span>
-              <button onClick={() => setBatchItems(null)} className="text-on-surface-variant hover:text-on-surface">
-                <span className="material-symbols-outlined text-[18px]">close</span>
-              </button>
-            </div>
-            <div className="flex flex-col gap-2 max-h-60 overflow-y-auto no-scrollbar">
-              {batchItems.map((item, idx) => (
-                <div key={idx} className="p-3 rounded-xl bg-surface-container-low border border-white/5 flex items-center justify-between">
-                  <div>
-                    <p className="font-tabular-item text-tabular-item text-on-surface font-semibold">{item.Description}</p>
-                    <span className="font-label-sm text-label-sm text-primary">{categoryTranslations[item.Category] || item.Category}</span>
-                  </div>
-                  <span className="font-tabular-item text-tabular-item text-error font-bold">
-                    -{item.Amount} {state.currency}
-                  </span>
-                </div>
+    <main className="page page-narrow">
+      <PageHeading title={w("Add an expense", "سجّل مصروف")} />
+      <div className="stack">
+        {otherDrafts.length > 0 && (
+          <details className="other-drafts">
+            <summary>
+              {w("Other drafts on this device", "مسودات تانية على الجهاز")} (
+              {new Intl.NumberFormat(ar ? "ar-EG" : "en").format(
+                otherDrafts.length,
+              )}
+              )
+            </summary>
+            <ul>
+              {otherDrafts.map((item) => (
+                <li key={item.key}>
+                  <button
+                    type="button"
+                    className="text-link"
+                    disabled={busy || stage !== "idle" || storageFailed}
+                    onClick={() => selectDraft(item.key)}
+                  >
+                    <bdi>
+                      {item.description ||
+                        (item.voice
+                          ? w("Voice note", "تسجيل صوتي")
+                          : w("Expense", "مصروف"))}
+                    </bdi>
+                    {item.date && " · " + displayDate(item.date, ar)}
+                  </button>
+                </li>
               ))}
-            </div>
-            <button
-              onClick={handleSaveBatch}
-              className="w-full py-3 rounded-xl bg-primary-container text-on-primary-container font-headline-sm text-headline-sm font-semibold flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(0,245,160,0.35)] active:scale-95 transition-all"
-            >
-              <span className="material-symbols-outlined text-[20px]">done_all</span>
-              <span>{language === "ar-eg" ? `حفظ كل الـ ${batchItems.length} مصاريف` : `Save All ${batchItems.length} Expenses`}</span>
-            </button>
+            </ul>
+          </details>
+        )}
+        {overview && !overview.currencyLocked && (
+          <div className="row">
+            <span className="muted">
+              {w("Ledger currency", "عملة الدفتر")} ·{" "}
+              <bdi>{overview.currency}</bdi>
+            </span>
+            <Link className="text-link" href="/settings#currency">
+              {w("Change", "تغيير")}
+            </Link>
           </div>
         )}
-
-        {/* Instant 1-Tap Logging */}
-        <div className="flex flex-col gap-2 mt-2">
-          <div className="flex items-center justify-between px-1">
-            <span className="font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant font-semibold">
-              {language === "ar-eg" ? "تسجيل سريع بضغطة واحدة" : "Instant 1-Tap Logging"}
-            </span>
-            <span className="font-label-sm text-label-sm text-primary">
-              {language === "ar-eg" ? "الأكثر تكراراً" : "Frequent"}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-5 gap-2">
-            <button
-              onClick={() => quickLog("Food", language === "ar-eg" ? "طعام وغداء" : "Dining")}
-              className="flex flex-col items-center gap-1.5 p-2.5 rounded-2xl bg-surface-container-low hover:bg-surface-container-high transition-colors active:scale-95 border border-white/5"
-            >
-              <div className="w-10 h-10 rounded-xl bg-surface-container flex items-center justify-center text-primary">
-                <span className="material-symbols-outlined text-[20px]">restaurant</span>
-              </div>
-              <span className="font-label-sm text-label-sm text-on-surface font-medium truncate w-full text-center">
-                {language === "ar-eg" ? "طعام" : "Food"}
-              </span>
-            </button>
-
-            <button
-              onClick={() => quickLog("Transportation", language === "ar-eg" ? "مواصلات وأوبر" : "Transit")}
-              className="flex flex-col items-center gap-1.5 p-2.5 rounded-2xl bg-surface-container-low hover:bg-surface-container-high transition-colors active:scale-95 border border-white/5"
-            >
-              <div className="w-10 h-10 rounded-xl bg-surface-container flex items-center justify-center text-primary">
-                <span className="material-symbols-outlined text-[20px]">directions_car</span>
-              </div>
-              <span className="font-label-sm text-label-sm text-on-surface font-medium truncate w-full text-center">
-                {language === "ar-eg" ? "مواصلات" : "Transit"}
-              </span>
-            </button>
-
-            <button
-              onClick={() => quickLog("Food", language === "ar-eg" ? "سوبرماركت ومستلزمات" : "Grocery")}
-              className="flex flex-col items-center gap-1.5 p-2.5 rounded-2xl bg-surface-container-low hover:bg-surface-container-high transition-colors active:scale-95 border border-white/5"
-            >
-              <div className="w-10 h-10 rounded-xl bg-surface-container flex items-center justify-center text-primary">
-                <span className="material-symbols-outlined text-[20px]">shopping_cart</span>
-              </div>
-              <span className="font-label-sm text-label-sm text-on-surface font-medium truncate w-full text-center">
-                {language === "ar-eg" ? "بقالة" : "Grocery"}
-              </span>
-            </button>
-
-            <button
-              onClick={() => quickLog("Lifestyle", language === "ar-eg" ? "صيدلية وعلاج" : "Pharmacy")}
-              className="flex flex-col items-center gap-1.5 p-2.5 rounded-2xl bg-surface-container-low hover:bg-surface-container-high transition-colors active:scale-95 border border-white/5"
-            >
-              <div className="w-10 h-10 rounded-xl bg-surface-container flex items-center justify-center text-tertiary-fixed-dim">
-                <span className="material-symbols-outlined text-[20px]">medication</span>
-              </div>
-              <span className="font-label-sm text-label-sm text-on-surface font-medium truncate w-full text-center">
-                {language === "ar-eg" ? "صيدلية" : "Pharma"}
-              </span>
-            </button>
-
-            <button
-              onClick={() => quickLog("Sadqa", language === "ar-eg" ? "صدقة جارية وخير" : "Sadqa & Charity")}
-              className="flex flex-col items-center gap-1.5 p-2.5 rounded-2xl bg-surface-container-low hover:bg-surface-container-high transition-colors active:scale-95 border border-white/5"
-            >
-              <div className="w-10 h-10 rounded-xl bg-secondary/15 flex items-center justify-center text-secondary">
-                <span className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>
-                  volunteer_activism
-                </span>
-              </div>
-              <span className="font-label-sm text-label-sm text-secondary font-medium truncate w-full text-center">
-                {language === "ar-eg" ? "صدقة" : "Sadqa"}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        {/* Switch to Manual Entry Drawer / Toggle */}
-        <div className="mt-6 flex flex-col items-center">
+        <div
+          className="mode-tabs"
+          role="group"
+          aria-label={w("Entry method", "طريقة التسجيل")}
+        >
           <button
-            onClick={() => setMode(mode === "voice" ? "manual" : "voice")}
-            className="w-full flex items-center justify-center gap-2 py-3.5 px-6 rounded-full bg-surface-container text-on-surface hover:bg-surface-container-high active:scale-98 transition-all border border-white/5"
+            type="button"
+            disabled={frozen || stage !== "idle"}
+            aria-pressed={draft.mode === "voice"}
+            onClick={() => switchMode("voice")}
           >
-            <span className="material-symbols-outlined text-[20px] text-on-surface-variant">
-              {mode === "manual" ? "mic" : "keyboard"}
-            </span>
-            <span className="font-body-md text-body-md font-medium tracking-wide">
-              {mode === "manual"
-                ? (language === "ar-eg" ? "العودة للتسجيل الصوتي" : "Switch to Voice Entry")
-                : (language === "ar-eg" ? "التبديل للإدخال اليدوي" : "Switch to Manual Entry")}
-            </span>
+            <Icon name="mic" size={17} />
+            {w("Voice", "صوت")}
+          </button>
+          <button
+            type="button"
+            disabled={frozen || stage !== "idle"}
+            aria-pressed={draft.mode === "manual"}
+            onClick={() => switchMode("manual")}
+          >
+            <Icon name="type" size={17} />
+            {w("Type", "كتابة")}
           </button>
         </div>
-
-        {/* Manual Entry Form */}
-        {mode === "manual" && (
-          <form onSubmit={handleManualSubmit} className="mt-4 p-5 rounded-2xl bg-surface-container-low border border-white/5 shadow-xl flex flex-col gap-3 animate-in fade-in duration-200">
-            <div>
-              <label className="font-label-sm text-label-sm text-on-surface-variant uppercase font-semibold">
-                {language === "ar-eg" ? "المبلغ" : "Amount"}
-              </label>
-              <div className="flex items-center gap-2 mt-1 bg-surface-container px-3 py-2 rounded-xl border border-white/5">
-                <input
-                  type="number"
-                  step="any"
-                  value={manualAmount}
-                  onChange={(e) => setManualAmount(e.target.value)}
-                  placeholder="0.00"
-                  className="bg-transparent font-headline-sm text-headline-sm text-on-surface font-bold focus:outline-none w-full"
-                  required
+        {accountError && !overview && online && (
+          <SyncError retry={() => void refresh()} />
+        )}
+        {!online && (
+          <p className="notice" role="status">
+            {w(
+              "Offline. You can keep writing and save after reconnecting.",
+              "أنت من غير إنترنت. كمل كتابة واحفظ بعد ما الاتصال يرجع.",
+            )}
+          </p>
+        )}
+        {storageFailed && (
+          <p className="error-message" role="alert">
+            {w(
+              "Device storage is unavailable. Keep this page open until the entry is saved.",
+              "تخزين الجهاز مش متاح. خليك في الصفحة لحد ما المصروف يتحفظ.",
+            )}
+          </p>
+        )}
+        {saved > 0 && (
+          <p className="notice" role="status">
+            {w("Saved to your ledger.", "اتحفظ في الدفتر.")}{" "}
+            <Link className="text-link" href="/history">
+              {w("Open ledger", "افتح الدفتر")}
+            </Link>
+          </p>
+        )}
+        {error && (
+          <p className="error-message" role="alert">
+            {error.text}{" "}
+            {error.keyNeeded && (
+              <Link className="text-link" href="/settings#voice">
+                {w("Account settings", "إعدادات الحساب")}
+              </Link>
+            )}
+          </p>
+        )}
+        {draft.mode === "voice" && !voiceReady && (
+          <section className="ledger-sheet">
+            <h2 className="balance-caption">{w("Voice note", "تسجيل صوتي")}</h2>
+            <div className="record-area">
+              {stage === "idle" && !draft.transcript && (
+                <>
+                  <button
+                    type="button"
+                    className="record-action"
+                    disabled={!online || !currency}
+                    onClick={record}
+                  >
+                    <span className="record-disc">
+                      <Icon name="mic" size={25} />
+                    </span>
+                    {w("Start recording", "ابدأ التسجيل")}
+                  </button>
+                  <p className="muted">
+                    {w(
+                      "For example, “Fifty pounds for lunch and twenty for the bus.”",
+                      "مثلاً «خمسين جنيه غدا وعشرين جنيه مواصلات»",
+                    )}
+                  </p>
+                </>
+              )}
+              {stage === "permission" && (
+                <>
+                  <p role="status">
+                    {w(
+                      "Waiting for microphone permission…",
+                      "بنستنى إذن المايك…",
+                    )}
+                  </p>
+                  <button className="btn btn-subtle" onClick={cancelRecording}>
+                    {w("Cancel", "إلغاء")}
+                  </button>
+                </>
+              )}
+              {stage === "recording" && (
+                <>
+                  <button
+                    type="button"
+                    className="record-action live"
+                    onClick={() =>
+                      recorder.current?.state === "recording" &&
+                      recorder.current.stop()
+                    }
+                  >
+                    <span className="record-disc">
+                      <Icon name="stop" size={23} />
+                    </span>
+                    {w("Stop recording", "إيقاف التسجيل")}
+                  </button>
+                  <p className="muted badge badge-muted" role="timer">
+                    <bdi>
+                      {ar
+                        ? `${new Intl.NumberFormat("ar-EG").format(0)}:${new Intl.NumberFormat("ar-EG", { minimumIntegerDigits: 2 }).format(seconds)} / ${new Intl.NumberFormat("ar-EG").format(1)}:${new Intl.NumberFormat("ar-EG", { minimumIntegerDigits: 2 }).format(0)}`
+                        : `0:${String(seconds).padStart(2, "0")} / 1:00`}
+                    </bdi>
+                  </p>
+                  <button
+                    className="text-link"
+                    type="button"
+                    onClick={cancelRecording}
+                  >
+                    {w("Discard recording", "إلغاء التسجيل")}
+                  </button>
+                </>
+              )}
+              {(stage === "transcribing" || stage === "extracting") && (
+                <>
+                  <p role="status">
+                    {stage === "transcribing"
+                      ? w("Transcribing your note…", "بنحوّل صوتك لنص…")
+                      : w("Preparing your expenses…", "بنجهّز المصاريف…")}
+                  </p>
+                  <button
+                    className="btn btn-subtle"
+                    type="button"
+                    onClick={cancelRecording}
+                  >
+                    {w("Cancel", "إلغاء")}
+                  </button>
+                </>
+              )}
+              {stage === "idle" && draft.transcript && (
+                <>
+                  <label className="field">
+                    {w("Transcript", "نص التسجيل")}
+                    <textarea
+                      rows={3}
+                      dir="auto"
+                      value={draft.transcript}
+                      onChange={(e) => change({ transcript: e.target.value })}
+                    />
+                  </label>
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={!online || !currency}
+                      onClick={retryText}
+                    >
+                      {w("Review expenses", "مراجعة المصاريف")}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-subtle"
+                      onClick={() => change({ transcript: "", items: [] })}
+                    >
+                      {w("Discard note", "إلغاء التسجيل")}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </section>
+        )}
+        {(draft.mode === "manual" || voiceReady) && (
+          <form
+            ref={formRef}
+            className="ledger-sheet stack"
+            onSubmit={save}
+            aria-busy={busy}
+          >
+            <h2 className="balance-caption">
+              {voiceReady
+                ? w("Review expenses", "راجع المصاريف")
+                : w("Expense details", "تفاصيل المصروف")}
+            </h2>
+            <fieldset disabled={frozen} className="stack">
+              {voiceReady ? (
+                draft.items.map((item, i) => (
+                  <fieldset key={i} className="draft-item">
+                    <legend>
+                      {w("Expense", "مصروف")}{" "}
+                      {new Intl.NumberFormat(ar ? "ar-EG" : "en").format(i + 1)}
+                    </legend>
+                    <ExpenseFields
+                      value={item}
+                      currency={currency}
+                      options={allowed}
+                      onChange={(value) =>
+                        change({
+                          items: draft.items.map((row, index) =>
+                            index === i ? value : row,
+                          ),
+                        })
+                      }
+                    />
+                    {!item.date && (
+                      <p className="muted">
+                        {w("Confirm the date for this expense.", "أكّد تاريخ المصروف ده.")}
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      className="text-link"
+                      onClick={() =>
+                        change({
+                          items: draft.items.filter((_, index) => i !== index),
+                        })
+                      }
+                    >
+                      {w("Remove this item", "حذف البند ده")}
+                    </button>
+                  </fieldset>
+                ))
+              ) : (
+                <ExpenseFields
+                  value={draft}
+                  currency={currency}
+                  options={allowed}
+                  onChange={change}
                 />
-                <span className="font-label-md text-label-md text-primary font-semibold">{state.currency}</span>
-              </div>
-            </div>
-
-            <div>
-              <label className="font-label-sm text-label-sm text-on-surface-variant uppercase font-semibold">
-                {language === "ar-eg" ? "الوصف" : "Description"}
-              </label>
-              <input
-                type="text"
-                value={manualDesc}
-                onChange={(e) => setManualDesc(e.target.value)}
-                placeholder={language === "ar-eg" ? "مثال: فطار، أوبر، مشتريات..." : "e.g. Lunch, Uber, Supplies..."}
-                className="mt-1 bg-surface-container px-3 py-2.5 rounded-xl text-on-surface font-body-md border border-white/5 focus:outline-none w-full"
-                required
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="font-label-sm text-label-sm text-on-surface-variant uppercase font-semibold">
-                  {language === "ar-eg" ? "الفئة" : "Category"}
-                </label>
-                <select
-                  value={manualCat}
-                  onChange={(e) => setManualCat(e.target.value as Category)}
-                  className="mt-1 bg-surface-container px-3 py-2.5 rounded-xl text-on-surface font-body-md border border-white/5 focus:outline-none w-full"
+              )}
+            </fieldset>
+            {draft.attempted && !busy && (
+              <p className="muted">
+                {wrongLedger
+                  ? w(
+                      "The original account or currency could not be verified. Check the ledger before discarding this draft.",
+                      "مقدرناش نأكد الحساب أو العملة الأصلية. راجع الدفتر قبل ما تحذف المسودة.",
+                    )
+                  : w(
+                      "Retry uses the original save reference.",
+                      "إعادة المحاولة بتستخدم نفس رقم الحفظ.",
+                    )}{" "}
+                <Link className="text-link" href="/history">
+                  {w("Check ledger", "راجع الدفتر")}
+                </Link>
+              </p>
+            )}
+            <div className="draft-bar">
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={busy || !online || !currency || wrongLedger}
+              >
+                <Icon name="check" size={17} />
+                {busy
+                  ? w("Saving…", "بنحفظ…")
+                  : draft.attempted
+                    ? w("Retry save", "حاول الحفظ تاني")
+                    : voiceReady && draft.items.length > 1
+                      ? w("Save all expenses", "احفظ كل المصاريف")
+                      : w("Save expense", "احفظ المصروف")}
+              </button>
+              {meaningful(draft) && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="text-link"
+                  onClick={() => setConfirmDiscard(true)}
                 >
-                  {state.categories.map((c) => (
-                    <option key={c} value={c} className="bg-surface text-on-surface">
-                      {categoryTranslations[c] || c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="font-label-sm text-label-sm text-on-surface-variant uppercase font-semibold">
-                  {language === "ar-eg" ? "التاريخ" : "Date"}
-                </label>
-                <input
-                  type="date"
-                  value={manualDate}
-                  onChange={(e) => setManualDate(e.target.value)}
-                  className="mt-1 bg-surface-container px-3 py-2 rounded-xl text-on-surface font-body-md border border-white/5 focus:outline-none w-full"
-                />
-              </div>
+                  {w("Discard draft", "حذف المسودة")}
+                </button>
+              )}
             </div>
-
-            <button
-              type="submit"
-              className="mt-2 py-3 rounded-xl bg-primary-container text-on-primary-container font-headline-sm text-headline-sm font-semibold shadow-[0_0_20px_rgba(0,245,160,0.35)] active:scale-95 transition-all"
-            >
-              {language === "ar-eg" ? "حفظ المصروف" : "Save Expense"}
-            </button>
+            {confirmDiscard && (
+              <div className="notice">
+                <p>
+                  {w(
+                    "Discard this device’s draft? Check your ledger first if a save was interrupted.",
+                    "تحذف المسودة من الجهاز؟ راجع الدفتر الأول لو الحفظ اتقطع.",
+                  )}
+                </p>
+                <div className="row">
+                  <button
+                    className="btn btn-subtle"
+                    type="button"
+                    onClick={() => setConfirmDiscard(false)}
+                  >
+                    {w("Keep draft", "خلي المسودة")}
+                  </button>
+                  <button
+                    className="btn btn-danger"
+                    type="button"
+                    onClick={() => {
+                      persist({ ...blankDraft(), mode: draft.mode });
+                      setConfirmDiscard(false);
+                      setError(null);
+                    }}
+                  >
+                    {w("Discard", "حذف")}
+                  </button>
+                </div>
+              </div>
+            )}
           </form>
         )}
-
-        {/* Global Toast Notification */}
-        {toastMsg && (
-          <div className="fixed bottom-20 left-1/2 -translate-x-1/2 px-5 py-2.5 rounded-full bg-primary-container text-on-primary-container font-body-sm text-body-sm font-semibold shadow-2xl flex items-center gap-2 z-50 animate-in fade-in slide-in-from-bottom-3 duration-200">
-            <span className="material-symbols-outlined text-[18px]">check_circle</span>
-            <span>{toastMsg}</span>
-          </div>
+        {draft.mode === "manual" && !storageFailed && (
+          <small className="muted">{note}</small>
         )}
       </div>
     </main>

@@ -1,138 +1,203 @@
-import { NextResponse } from "next/server";
+import { getUserId } from "@/lib/session";
 import { resolveUserKeys } from "@/lib/api-keys";
-import { rateLimit, getClientIdentifier } from "@/lib/rate-limit";
+import { rateLimit, limitedResponse } from "@/lib/rate-limit";
+import { assertSameOrigin } from "@/lib/finance-http";
+import { LedgerError } from "@/lib/finance-db";
+import { geminiEndpoint, providerJson, voiceError } from "@/lib/voice";
 
 export const runtime = "nodejs";
+const MAX_BYTES = 4_000_000;
+const MAX_BODY_BYTES = MAX_BYTES + 65_536;
+const extensions: Record<string, string> = {
+  "audio/webm": "webm",
+  "video/webm": "webm",
+  "audio/mp4": "mp4",
+  "video/mp4": "mp4",
+  "audio/m4a": "m4a",
+  "audio/x-m4a": "m4a",
+  "audio/mpeg": "mp3",
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
+  "audio/ogg": "ogg",
+  "audio/aac": "aac",
+};
+const geminiMime: Record<string, string> = {
+  "video/webm": "audio/webm",
+  "audio/m4a": "audio/mp4",
+  "audio/x-m4a": "audio/mp4",
+  "audio/x-wav": "audio/wav",
+};
 
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
-const MAX_FILE_SIZE = 25 * 1024 * 1024; // 25MB
-const ALLOWED_MIME_TYPES = ["audio/webm", "audio/mp4", "audio/mpeg", "audio/wav", "audio/ogg", "audio/x-m4a", "audio/aac", "video/mp4"];
-const ALLOWED_LANGUAGES = ["en", "ar", "sq", "auto"];
-
-type TranscribeResult = { ok: true; text: string } | { ok: false; error: string };
-
-async function transcribeWithGroq(key: string, body: FormData): Promise<TranscribeResult> {
-  const res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${key}` },
-    body,
-  });
-  if (!res.ok) {
-    return { ok: false, error: `Groq transcription failed (${res.status}): ${await res.text()}` };
-  }
-  const data = await res.json();
-  return { ok: true, text: data.text ?? "" };
+function hasSafeAudioBytes(bytes: Uint8Array): boolean {
+  if (bytes.length < 4) return false;
+  // Reject obvious non-audio payloads (HTML/SVG/JSON/PDF/executables).
+  const head = new TextDecoder("latin1").decode(bytes.subarray(0, 8));
+  if (/^(?:<!|<html|<svg|\s*[{\[]|%PDF|MZ|\x7fELF|#\s*!)/i.test(head))
+    return false;
+  if (bytes.length < 12) return true;
+  // WebM/MKV EBML, Ogg, WAV/RIFF, MP4/M4A ftyp, ID3/MP3, ADTS AAC, FLAC.
+  if (
+    bytes[0] === 0x1a &&
+    bytes[1] === 0x45 &&
+    bytes[2] === 0xdf &&
+    bytes[3] === 0xa3
+  )
+    return true;
+  if (head.startsWith("OggS") || head.startsWith("RIFF") || head.startsWith("fLaC"))
+    return true;
+  if (
+    bytes[4] === 0x66 &&
+    bytes[5] === 0x74 &&
+    bytes[6] === 0x79 &&
+    bytes[7] === 0x70
+  )
+    return true;
+  if (head.startsWith("ID3") || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0))
+    return true;
+  return false;
 }
 
-async function transcribeWithGemini(key: string, file: Blob): Promise<TranscribeResult> {
-  const buffer = Buffer.from(await file.arrayBuffer());
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              {
-                inline_data: {
-                  mime_type: file.type || "audio/webm",
-                  data: buffer.toString("base64"),
-                },
-              },
-              {
-                text: "Transcribe this voice note verbatim in its original language. Output ONLY the transcription text, nothing else.",
-              },
-            ],
-          },
-        ],
-      }),
+async function readBoundedFormData(req: Request): Promise<FormData | null> {
+  if (!req.body) return req.formData().catch(() => null);
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_BODY_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        throw new LedgerError("Request body is too large", 413);
+      }
+      chunks.push(value);
     }
-  );
-  if (!res.ok) {
-    return { ok: false, error: `Gemini transcription failed (${res.status}): ${await res.text()}` };
+    const headers = new Headers();
+    const contentType = req.headers.get("content-type");
+    if (contentType) headers.set("content-type", contentType);
+    return await new Response(Buffer.concat(chunks, total), { headers })
+      .formData()
+      .catch(() => null);
+  } finally {
+    reader.releaseLock();
   }
-  const data = await res.json();
-  const text = (data.candidates?.[0]?.content?.parts ?? [])
-    .map((p: { text?: string }) => p.text ?? "")
-    .join("")
-    .trim();
-  return { ok: true, text };
 }
 
 export async function POST(req: Request) {
   try {
-    const rl = rateLimit(getClientIdentifier(req) + ":transcribe");
-    if (!rl.allowed) {
-      return NextResponse.json({ error: "Rate limit exceeded, try again later" }, { status: 429 });
-    }
-    const formData = await req.formData();
-    const file = formData.get("file");
-
-    if (!(file instanceof Blob) || file.size === 0) {
-      return NextResponse.json({ error: "Missing audio file" }, { status: 400 });
-    }
-
-    if (file.size > MAX_FILE_SIZE) {
-      return NextResponse.json({ error: `File too large. Maximum size is ${MAX_FILE_SIZE / (1024 * 1024)}MB` }, { status: 400 });
-    }
-
-    const rawMime = (file.type || "").toLowerCase().trim();
-    const baseMime = rawMime.split(";")[0].trim();
-
-    // Determine correct filename extension for Whisper API
-    let filename = "audio.webm";
-    if (baseMime === "audio/mp4" || baseMime === "video/mp4" || baseMime === "audio/x-m4a" || baseMime === "audio/aac") {
-      filename = "audio.mp4";
-    } else if (baseMime === "audio/wav") {
-      filename = "audio.wav";
-    } else if (baseMime === "audio/ogg") {
-      filename = "audio.ogg";
-    } else if (baseMime === "audio/mpeg") {
-      filename = "audio.mp3";
-    }
-
-    if (baseMime && !ALLOWED_MIME_TYPES.includes(baseMime)) {
-      return NextResponse.json({ error: `Unsupported audio format (${baseMime}). Allowed: ${ALLOWED_MIME_TYPES.join(", ")}` }, { status: 400 });
-    }
-
-    const { userId, groqKey, geminiKey } = await resolveUserKeys();
-    if (!userId) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-    if (!groqKey && !geminiKey) {
-      return NextResponse.json(
-        { error: "No API key configured. Add your Groq or Gemini key in Settings." },
-        { status: 400 }
+    assertSameOrigin(req);
+    const id = await getUserId();
+    if (!id)
+      return voiceError(
+        401,
+        "unauthorized",
+        "Sign in to transcribe a recording.",
       );
-    }
-
-    let result: TranscribeResult;
-    if (groqKey) {
+    const tooLarge = () =>
+      voiceError(
+        413,
+        "audio_size",
+        "This recording is too large. Record a shorter note.",
+      );
+    if (Number(req.headers.get("content-length")) > MAX_BODY_BYTES)
+      return tooLarge();
+    const form = await readBoundedFormData(req);
+    const file = form?.get("file");
+    if (!(file instanceof Blob) || !file.size)
+      return voiceError(400, "missing_audio", "Choose a recording.");
+    if (file.size > MAX_BYTES) return tooLarge();
+    const mime = file.type.toLowerCase().split(";")[0].trim();
+    if (!extensions[mime])
+      return voiceError(
+        415,
+        "audio_format",
+        "This audio format is unsupported.",
+      );
+    const audioBytes = new Uint8Array(await file.arrayBuffer());
+    if (!hasSafeAudioBytes(audioBytes))
+      return voiceError(
+        415,
+        "audio_format",
+        "This audio format is unsupported.",
+      );
+    const keys = await resolveUserKeys(id);
+    if (!keys.groqKey && !keys.geminiKey)
+      return voiceError(
+        400,
+        "missing_key",
+        "Configure a voice provider in Account.",
+      );
+    const quota = await rateLimit("transcription", id, 60);
+    if (!quota.allowed) return limitedResponse(quota.retryAfter);
+    let text = "";
+    if (keys.groqKey) {
       const body = new FormData();
-      body.append("file", file, filename);
-      const langRaw = formData.get("language");
-      const lang = typeof langRaw === "string" ? langRaw : "auto";
-      if (lang && lang !== "auto" && ALLOWED_LANGUAGES.includes(lang)) body.append("language", lang);
+      body.append("file", file, `note.${extensions[mime]}`);
       body.append("model", "whisper-large-v3");
-      result = await transcribeWithGroq(groqKey, body);
-      if (!result.ok && geminiKey) {
-        result = await transcribeWithGemini(geminiKey, file);
-      }
-    } else {
-      result = await transcribeWithGemini(geminiKey, file);
+      const language = form?.get("language");
+      if (typeof language === "string" && ["en", "ar", "sq"].includes(language))
+        body.append("language", language);
+      const data = await providerJson(
+        "https://api.groq.com/openai/v1/audio/transcriptions",
+        {
+          method: "POST",
+          body,
+          headers: { Authorization: `Bearer ${keys.groqKey}` },
+        },
+      );
+      if (typeof data?.text === "string") text = data.text.trim();
     }
-
-    if (!result.ok) {
-      return NextResponse.json({ error: result.error }, { status: 502 });
+    if (!text && keys.geminiKey) {
+      const data = await providerJson(geminiEndpoint(), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": keys.geminiKey,
+        },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                {
+                  inline_data: {
+                    mime_type: geminiMime[mime] ?? mime,
+                    data: Buffer.from(audioBytes).toString("base64"),
+                  },
+                },
+                {
+                  text: "Transcribe the recording verbatim in its original language. Return only the words spoken.",
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      const parts: { text?: string }[] =
+        data?.candidates?.[0]?.content?.parts ?? [];
+      text = parts
+        .map((part) => part.text ?? "")
+        .join("")
+        .trim();
     }
-    return NextResponse.json({ text: result.text });
+    if (!text)
+      return voiceError(
+        502,
+        "transcription",
+        "The recording could not be transcribed.",
+      );
+    return Response.json(
+      { text },
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
   } catch (err) {
-    console.error("transcribe error:", err);
-    return NextResponse.json(
-      { error: "Failed to transcribe audio" },
-      { status: 500 }
+    if (err instanceof LedgerError)
+      return voiceError(err.status, err.status === 413 ? "audio_size" : "forbidden", err.message);
+    console.error("[transcribe-error]", err instanceof Error ? err.name : "unknown");
+    return voiceError(
+      503,
+      "unavailable",
+      "Transcription is temporarily unavailable.",
     );
   }
 }

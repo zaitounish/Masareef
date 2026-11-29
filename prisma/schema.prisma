@@ -13,29 +13,37 @@ datasource db {
 }
 
 model User {
-  id            String    @id @default(cuid())
-  email         String    @unique
-  name          String?
-  emailVerified DateTime?
-  image         String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  currencyLockedAt    DateTime?
+  currencyConfirmedAt DateTime? @default(now())
+  id                  String    @id @default(cuid())
+  email               String    @unique
+  name                String?
+  emailVerified       DateTime?
+  image               String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
-  accounts        Account[]
-  sessions        Session[]
-  transactions    Transaction[]
-  monthlySettings MonthlySettings[]
-  budgetCycles    BudgetCycle[]
-  goals           Goal[]
-  categories      Category[]
-  installments    Installment[]
+  accounts          Account[]
+  sessions          Session[]
+  transactions      Transaction[]
+  monthlySettings   MonthlySettings[]
+  budgetCycles      BudgetCycle[]
+  goals             Goal[]
+  categories        Category[]
+  installments      Installment[]
   recurringExpenses RecurringExpense[]
-  gameyas         Gameya[]
-  groqKey         String?
-  geminiKey       String?
-  currency        String            @default("EGP")
-  language        String            @default("ar-eg")
-  theme           String            @default("dark")
+  gameyas           Gameya[]
+  groqKey           String?
+  geminiKey         String?
+  currency          String             @default("EGP")
+  language          String             @default("ar-eg")
+  theme             String             @default("light")
+  avatarData        Bytes?
+  avatarMime        String?
+  operations        LedgerOperation[]
+  bankAlerts        BankAlert[]
+  bankDeviceTokens  BankDeviceToken[]
+  bankMessageFormats BankMessageFormat[]
 }
 
 model Account {
@@ -55,6 +63,7 @@ model Account {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([provider, providerAccountId])
+  @@index([userId])
 }
 
 model Session {
@@ -63,6 +72,8 @@ model Session {
   userId       String
   expires      DateTime
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model VerificationToken {
@@ -74,18 +85,31 @@ model VerificationToken {
 }
 
 model Transaction {
-  id          String   @id @default(cuid())
-  userId      String
-  date        DateTime
-  amount      Float
-  description String
-  category    String
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id           String   @id @default(cuid())
+  userId       String
+  date         DateTime
+  amount       Decimal  @map("amountExact") @db.Decimal(14, 2)
+  legacyAmount Float    @default(0) @map("amount")
+  description  String
+  category     String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  postedOn       DateTime  @default(dbgenerated()) @db.Date
+  kind           String    @default("expense")
+  sourceType     String?
+  sourceId       String?
+  dueDate        DateTime? @db.Date
+  fundingCycleId String?
+  bankAlert      BankAlert?
 
+  @@unique([userId, sourceType, sourceId, dueDate, kind])
   @@index([userId, date])
+  @@index([userId, postedOn, id])
+  @@index([userId, postedOn, createdAt, id])
+  @@index([userId, kind, dueDate])
+  @@index([userId, kind, fundingCycleId])
 }
 
 model Category {
@@ -98,6 +122,7 @@ model Category {
   isDefault Boolean  @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  archived  Boolean  @default(false)
 
   @@unique([userId, name])
   @@index([userId])
@@ -105,14 +130,17 @@ model Category {
 }
 
 model MonthlySettings {
-  id        String   @id @default(cuid())
-  userId    String
-  month     String // Format: YYYY-MM
-  income    Float    @default(0)
-  budget    Float    @default(0)
-  sadqaGoal Float    @default(0)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id              String   @id @default(cuid())
+  userId          String
+  month           String // Format: YYYY-MM
+  income          Decimal  @map("incomeExact") @db.Decimal(14, 2)
+  legacyIncome    Float    @default(0) @map("income")
+  budget          Decimal  @map("budgetExact") @db.Decimal(14, 2)
+  legacyBudget    Float    @default(0) @map("budget")
+  sadqaGoal       Decimal  @map("sadqaGoalExact") @db.Decimal(14, 2)
+  legacySadqaGoal Float    @default(0) @map("sadqaGoal")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -122,18 +150,21 @@ model MonthlySettings {
 }
 
 model BudgetCycle {
-  id        String    @id @default(cuid())
-  userId    String
-  mode      String    @default("monthly") // "monthly" | "custom"
-  month     String?   // YYYY-MM, monthly only
-  startDate DateTime? // custom only
-  endDate   DateTime? // null = ongoing
-  isActive  Boolean   @default(false)
-  income    Float     @default(0)
-  budget    Float     @default(0)
-  sadqaGoal Float     @default(0)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  id              String    @id @default(cuid())
+  userId          String
+  mode            String    @default("monthly") // "monthly" | "custom"
+  month           String? // YYYY-MM, monthly only
+  startDate       DateTime? // custom only
+  endDate         DateTime? // null = ongoing
+  isActive        Boolean   @default(false)
+  income          Decimal   @map("incomeExact") @db.Decimal(14, 2)
+  legacyIncome    Float     @default(0) @map("income")
+  budget          Decimal   @map("budgetExact") @db.Decimal(14, 2)
+  legacyBudget    Float     @default(0) @map("budget")
+  sadqaGoal       Decimal   @map("sadqaGoalExact") @db.Decimal(14, 2)
+  legacySadqaGoal Float     @default(0) @map("sadqaGoal")
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -144,39 +175,46 @@ model BudgetCycle {
 }
 
 model Goal {
-  id            String    @id @default(cuid())
-  userId        String
-  title         String
-  targetAmount  Float
-  currentAmount Float     @default(0)
-  targetDate    DateTime?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id                  String    @id @default(cuid())
+  userId              String
+  title               String
+  targetAmount        Decimal   @map("targetAmountExact") @db.Decimal(14, 2)
+  legacyTargetAmount  Float     @default(0) @map("targetAmount")
+  currentAmount       Decimal   @map("currentAmountExact") @db.Decimal(14, 2)
+  legacyCurrentAmount Float     @default(0) @map("currentAmount")
+  targetDate          DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  archived Boolean @default(false)
 
   @@index([userId])
 }
 
 model Installment {
-  id            String    @id @default(cuid())
-  userId        String
-  name          String
-  totalAmount   Float
-  monthlyAmount Float
-  totalMonths   Int
-  paidMonths    Int       @default(0)
-  dueDay        Int       @default(1)
-  provider      String?   // "ValU" | "Aman" | "Sympl" | "Bank" | "Private"
-  category      String    @default("Instalments")
-  status        String    @default("active") // "active" | "completed" | "paused"
-  notes         String?
-  startDate     DateTime  @default(now())
-  lastPaidDate  DateTime?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id                  String    @id @default(cuid())
+  userId              String
+  name                String
+  totalAmount         Decimal   @map("totalAmountExact") @db.Decimal(14, 2)
+  legacyTotalAmount   Float     @default(0) @map("totalAmount")
+  monthlyAmount       Decimal   @map("monthlyAmountExact") @db.Decimal(14, 2)
+  legacyMonthlyAmount Float     @default(0) @map("monthlyAmount")
+  totalMonths         Int
+  paidMonths          Int       @default(0)
+  dueDay              Int       @default(1)
+  provider            String? // "ValU" | "Aman" | "Sympl" | "Bank" | "Private"
+  category            String    @default("Instalments")
+  status              String    @default("active") // "active" | "completed" | "paused"
+  notes               String?
+  startDate           DateTime  @default(now())
+  lastPaidDate        DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  archived          Boolean @default(false)
+  openingPaidMonths Int     @default(0)
 
   @@index([userId])
   @@index([userId, status])
@@ -186,7 +224,8 @@ model RecurringExpense {
   id           String    @id @default(cuid())
   userId       String
   name         String
-  amount       Float
+  amount       Decimal   @map("amountExact") @db.Decimal(14, 2)
+  legacyAmount Float     @default(0) @map("amount")
   billingCycle String    @default("monthly") // "monthly" | "yearly" | "weekly"
   dueDay       Int       @default(1)
   category     String    @default("Bills")
@@ -196,29 +235,115 @@ model RecurringExpense {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  startDate         DateTime? @db.Date
+  legacyPaidThrough DateTime? @db.Date
+  archived          Boolean   @default(false)
 
   @@index([userId])
   @@index([userId, isActive])
 }
 
 model Gameya {
-  id           String    @id @default(cuid())
-  userId       String
-  name         String
-  monthlyShare Float
-  totalMonths  Int
-  paidMonths   Int       @default(0)
-  payoutMonth  Int
-  payoutAmount Float
-  isReceived   Boolean   @default(false)
-  startDate    DateTime  @default(now())
-  lastPaidDate DateTime?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id                 String    @id @default(cuid())
+  userId             String
+  name               String
+  monthlyShare       Decimal   @map("monthlyShareExact") @db.Decimal(14, 2)
+  legacyMonthlyShare Float     @default(0) @map("monthlyShare")
+  totalMonths        Int
+  paidMonths         Int       @default(0)
+  payoutMonth        Int
+  payoutAmount       Decimal   @map("payoutAmountExact") @db.Decimal(14, 2)
+  legacyPayoutAmount Float     @default(0) @map("payoutAmount")
+  isReceived         Boolean   @default(false)
+  startDate          DateTime  @default(now())
+  lastPaidDate       DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  archived          Boolean @default(false)
+  openingPaidMonths Int     @default(0)
 
   @@index([userId])
 }
 
+model LedgerOperation {
+  userId      String
+  key         String
+  fingerprint String
+  result      Json
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, key])
+}
+
+model RateLimitBucket {
+  id        String   @id
+  count     Int      @default(0)
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
+model BankDeviceToken {
+  id             String    @id @default(cuid())
+  userId         String
+  name           String
+  tokenHash      String    @unique
+  tokenHint      String
+  allowedSenders String[]
+  currency       String
+  createdAt      DateTime  @default(now())
+  lastUsedAt     DateTime?
+  revokedAt      DateTime?
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+}
+
+model BankAlert {
+  id                String       @id @default(cuid())
+  userId            String
+  source            String
+  eventHash         String
+  fingerprint       String
+  status            String       @default("pending")
+  sender            String?
+  direction         String?
+  amount            Decimal?     @db.Decimal(14, 2)
+  currency          String?
+  postedOn          DateTime?    @db.Date
+  description       String?
+  reference         String?
+  receivedAt        DateTime?
+  possibleDuplicate Boolean      @default(false)
+  createdAt         DateTime     @default(now())
+  decidedAt         DateTime?
+  transactionId     String?      @unique
+  transaction       Transaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+  user              User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, eventHash])
+  @@index([userId, status, createdAt, id])
+  @@index([userId, postedOn, amount])
+  @@index([userId, reference])
+}
+
+model BankMessageFormat {
+  id               String   @id @default(cuid())
+  userId           String
+  name             String
+  nameKey          String
+  senderNormalized String
+  pattern          String
+  direction        String
+  currency         String?
+  dateOrder        String   @default("auto")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, senderNormalized, nameKey])
+}

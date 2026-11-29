@@ -1,42 +1,30 @@
 import { PrismaClient } from "@/generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
-import pg from "pg";
+import { postgresConnection } from "./postgres-connection.mjs";
 
-const globalForPrisma = globalThis as unknown as {
-  prisma: PrismaClient | undefined;
+const shared = globalThis as typeof globalThis & {
+  masareefPrisma?: PrismaClient;
 };
 
-function createPrismaClient() {
-  // Always use DIRECT_URL (port 5432) for runtime to avoid pgBouncer prepared-statement issues.
-  // pgBouncer in transaction mode (port 6543) does not support prepared statements, which
-  // Prisma uses. The DIRECT_URL bypasses pgBouncer and connects directly to Postgres.
-  const connectionString = process.env.DIRECT_URL;
-  if (!connectionString) {
-    throw new Error("Missing DIRECT_URL (see .env.example) — cannot create Prisma client");
-  }
-
-  const pool = new pg.Pool({
-    connectionString,
-    // Supabase requires SSL for remote hosts (not just production builds)
-    ssl: /localhost|127\.0\.0\.1/.test(connectionString)
-      ? false
-      : { rejectUnauthorized: false },
-    // Small pool for serverless — direct 5432 exhausts Supabase limits under burst.
-    max: 5,
-    // Longer idle timeout prevents connection churn on cold starts
-    idleTimeoutMillis: 60_000,
-    connectionTimeoutMillis: 10_000,
-    // Allow exit on idle to prevent hanging processes
+function databaseClient() {
+  if (shared.masareefPrisma) return shared.masareefPrisma;
+  const value = process.env.DATABASE_URL || process.env.DIRECT_URL;
+  if (!value) throw new Error("Database connection is not configured.");
+  const adapter = new PrismaPg({
+    ...postgresConnection(value),
+    max: 3,
+    idleTimeoutMillis: 10_000,
     allowExitOnIdle: true,
   });
-
-  const adapter = new PrismaPg(pool);
-  return new PrismaClient({
-    adapter,
-    log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
-  });
+  shared.masareefPrisma = new PrismaClient({ adapter });
+  return shared.masareefPrisma;
 }
 
-export const prisma = globalForPrisma.prisma ?? createPrismaClient();
-
-if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
+// Next's build can inspect route modules without a running database.
+export const prisma = new Proxy({} as PrismaClient, {
+  get(_target, property) {
+    const client = databaseClient();
+    const value = Reflect.get(client, property, client);
+    return typeof value === "function" ? value.bind(client) : value;
+  },
+});

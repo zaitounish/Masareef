@@ -1,48 +1,51 @@
 "use client";
 
-import React, { Component, ErrorInfo, ReactNode } from "react";
+import Link from "next/link";
+import { Component, type ErrorInfo, type ReactNode } from "react";
+import { useTranslation } from "@/lib/i18n/context";
 
-interface Props {
-  children: ReactNode;
-  fallback?: ReactNode;
-}
-
-interface State {
-  hasError: boolean;
-  error: Error | null;
-}
-
-export class ErrorBoundary extends Component<Props, State> {
-  state: State = { hasError: false, error: null };
-
-  static getDerivedStateFromError(error: Error): State {
-    return { hasError: true, error };
-  }
-
-  componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error("ErrorBoundary caught:", error, errorInfo);
-  }
-
-  render() {
-    if (this.state.hasError) {
-      if (this.props.fallback) {
-        return this.props.fallback;
-      }
-      return (
-        <div className="flex flex-col items-center justify-center p-container-padding min-h-[200px] gap-4">
-          <span className="material-symbols-outlined text-[48px] text-error">error_outline</span>
-          <p className="font-title-md text-title-md text-on-surface text-center">
-            Something went wrong
-          </p>
+function RecoveryMessage() {
+  const { isRTL } = useTranslation();
+  return (
+    <main className="page page-narrow">
+      <div className="ledger-sheet stack">
+        <h1>{isRTL ? "مقدرناش نفتح الصفحة" : "This page could not open"}</h1>
+        <p className="quiet">
+          {isRTL
+            ? "حصل خطأ غير متوقع. حمّل الصفحة تاني أو ارجع للرئيسية."
+            : "Something went wrong while loading this view. Reload or return to Today."}
+        </p>
+        <div className="row-actions">
           <button
+            className="btn btn-primary"
+            type="button"
             onClick={() => window.location.reload()}
-            className="px-6 py-3 rounded-xl bg-primary text-on-primary font-label-caps text-label-caps"
           >
-            Reload Page
+            {isRTL ? "حمّل الصفحة تاني" : "Reload page"}
           </button>
+          <Link className="btn" href="/">
+            {isRTL ? "ارجع لليوم" : "Back to Today"}
+          </Link>
         </div>
-      );
-    }
-    return this.props.children;
+      </div>
+    </main>
+  );
+}
+
+export class ErrorBoundary extends Component<
+  { children: ReactNode; fallback?: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("Page rendering failed", error.name, info.componentStack);
+  }
+  render() {
+    return this.state.failed
+      ? (this.props.fallback ?? <RecoveryMessage />)
+      : this.props.children;
   }
 }

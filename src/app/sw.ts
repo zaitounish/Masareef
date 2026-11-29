@@ -1,63 +1,80 @@
-import { defaultCache } from "@serwist/next/worker";
-import type { PrecacheEntry, SerwistGlobalConfig, RuntimeCaching } from "serwist";
-import { Serwist } from "serwist";
+import {
+  CacheFirst,
+  ExpirationPlugin,
+  NetworkOnly,
+  Serwist,
+  type PrecacheEntry,
+} from "serwist";
 
-declare global {
-  interface WorkerGlobalScope extends SerwistGlobalConfig {
-    __SW_MANIFEST: (PrecacheEntry | string)[] | undefined;
-  }
+declare const self: ServiceWorkerGlobalScope & {
+  __SW_MANIFEST: (PrecacheEntry | string)[];
+};
+
+function publicAsset(path: string) {
+  return (
+    path.startsWith("/_next/static/") ||
+    /^\/(offline\.html|offline-draft\.js|icon-[\w-]+\.png|apple-touch-icon\.png)$/.test(
+      path,
+    )
+  );
 }
 
-declare const self: ServiceWorkerGlobalScope;
-
-const runtimeCaching: RuntimeCaching[] = [
-  ...defaultCache,
-  {
-    matcher: ({ request }) => request.mode === "navigate",
-    handler: "NetworkFirst",
-    options: {
-      networkTimeoutSeconds: 3,
-      cacheName: "offline-fallback",
-      plugins: [
-        {
-          cacheWillUpdate: async ({ response }: { response: Response }) => {
-            if (!response.ok && response.type !== "opaque") {
-              return null;
-            }
-            return response;
-          },
-        },
-      ],
-    },
-  },
-  {
-    matcher: ({ url }) => url.pathname.startsWith("/api/transactions"),
-    handler: "NetworkOnly",
-    options: {
-      plugins: [
-        {
-          fetchDidFail: async ({ request }: { request: Request }) => {
-            const client = await self.clients.matchAll({ includeUncontrolled: true });
-            client.forEach((c) => c.postMessage({ type: "SYNC_FAILED", url: request.url }));
-          },
-        },
-      ],
-    },
-  },
-];
-
 const serwist = new Serwist({
-  precacheEntries: self.__SW_MANIFEST,
+  precacheEntries: self.__SW_MANIFEST.filter((entry) =>
+    publicAsset(
+      new URL(
+        typeof entry === "string" ? entry : entry.url,
+        self.location.origin,
+      ).pathname,
+    ),
+  ),
   skipWaiting: true,
   clientsClaim: true,
-  navigationPreload: true,
-  runtimeCaching,
+  runtimeCaching: [
+    {
+      matcher: ({ sameOrigin, url }) => sameOrigin && publicAsset(url.pathname),
+      handler: new CacheFirst({
+        cacheName: "masareef-public-v2",
+        plugins: [
+          new ExpirationPlugin({ maxEntries: 100, maxAgeSeconds: 7 * 86400 }),
+        ],
+      }),
+    },
+    { matcher: () => true, handler: new NetworkOnly() },
+  ],
 });
 
-self.addEventListener("message", (event: ExtendableMessageEvent) => {
-  if (event.data === "SKIP_WAITING") {
-    self.skipWaiting();
+serwist.setCatchHandler(async ({ request }) => {
+  if (request.mode === "navigate") {
+    const fallback = await serwist.matchPrecache("/offline.html");
+    if (fallback) return fallback;
   }
+  return Response.error();
 });
 
+const retiredCaches = new Set([
+  "apis",
+  "pages",
+  "pages-rsc",
+  "pages-rsc-prefetch",
+  "others",
+  "next-data",
+  "static-data-assets",
+  "cross-origin",
+  "offline-fallback",
+  "next-image",
+]);
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((names) =>
+        Promise.all(
+          names
+            .filter((name) => retiredCaches.has(name))
+            .map((name) => caches.delete(name)),
+        ),
+      ),
+  );
+});
 serwist.addEventListeners();

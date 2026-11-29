@@ -1,57 +1,39 @@
-# Masareef (مصاريف) — Budget Voice
+# Masareef · مصاريف
 
-A mobile-first PWA for recording daily expenses using **Egyptian Arabic voice memos**.
-Speak an expense ("خمسين جنيه غدا النهاردة"), get it transcribed and parsed by AI
-(Whisper + Llama via [Groq](https://groq.com)), review it, and save. Track spending
-against a per-month fluctuating income, see category breakdowns, pacing and daily
-trends, and sweep leftover allowance into gamified savings goals.
+Masareef is a bilingual personal ledger for daily expenses, payday budgets, Sadqa, savings and Egyptian gam'eyas. The Daftar interface has a paper and ink theme, a mobile tab bar and a desktop ledger. Egyptian Arabic and English voice notes can contain several purchases, each reviewed before saving.
 
-Built with Next.js 16, Tailwind CSS 4, Recharts, and Serwist (PWA).
+## Run locally
 
-## Getting started
+Use Node.js 22.12 or newer and PostgreSQL. Copy `.env.example` to a local environment file and configure the database, NextAuth, mail and provider encryption settings. Use a separate test database for development.
 
-```bash
-npm install
-npm run dev      # http://localhost:3000
+```sh
+npm ci
+npx prisma migrate deploy
+npm run dev
 ```
 
-> `dev` and `build` intentionally use the `--webpack` flag — `@serwist/next` does
-> not support Turbopack, and the service worker is required for the PWA offline shell.
+The migration command above is for a **new, empty database**. Existing Masareef databases that predate the tracked history require the baseline procedure in the [release plan](docs/daftar-release.md).
 
-## Configuration
+Production and Vercel Preview use email sign in. Local development also supports a synthetic login when `ALLOW_DEV_SIGNIN=1` is explicitly set. The app uses NextAuth for identity, Prisma with the PostgreSQL driver for Supabase, and Webpack for Serwist. Vercel uses the ordinary `npm run build` command. On Windows the production build uses an in-memory Webpack cache to avoid a repeat-build failure in the filesystem hasher.
 
-Each user brings their own API keys — there is no shared server key.
+## Using the ledger
 
-1. Get a free Groq key from <https://console.groq.com/keys> and paste it into
-   **Settings → Integrations** (required for voice input and AI extraction).
-2. Optionally add a free Gemini key from <https://aistudio.google.com/apikey>
-   under **Backup AI Key** — it is used automatically when no Groq key is set.
+* **Today** shows the spending budget after expenses, unpaid commitments and transfers funded from the period. Sadqa has its own target. Open any amount to inspect the records behind it.
+* **Add** supports manual entries and microphone capture. Connect Groq or Gemini in Account for voice. When the connection drops, a draft stays on this device under the signed-in account. Reconnecting restores it for an explicit save.
+* **Ledger** groups expenses by Cairo date. Search, filter, edit or reverse records, open calendar reports, or download the full matching CSV.
+* **Plan** contains monthly and payday budgets, bills, installments, gam'eyas and savings. Record savings from the cycle or from money saved elsewhere. Confirm a gam'eya payout once when it arrives.
+* **Account** manages profile, language, theme, currency, voice providers, categories and sign out. Older device data can be reviewed and claimed here. The original remains available after reconciliation.
 
-## Using the app
+## Bank SMS and Pending
 
-- **Add**: tap the center **+** FAB, hold the mic and speak in Egyptian Arabic, or
-  switch to manual entry. Review the parsed amount/description/category/date and save.
-- **Settings**: set a monthly income (salary fluctuates month to month), a budget,
-  a Sadqa goal, your Groq key, and create savings goals. Sweep unspent allowance
-  into any goal in one tap.
-- **History**: filter by category or month, delete transactions.
-- **Dashboard**: income / spent / remaining cards, category donut, budget pacing
-  vs. ideal line, daily spending bars, and savings goal rings. Confetti fires at
-  50%, 75%, and 100% of each goal.
+Open **Pending** from the navigation or Ledger. Paste a bank transaction SMS to create a review item, or connect a phone to receive new alerts from selected bank senders. The parser runs in Masareef. It keeps the extracted transaction fields and discards the original message. A verification code or declined payment does not create a review item.
 
-All data is stored in `localStorage` on your device (key: `masareef-store-v1`),
-so the app works offline. A Supabase backend can be swapped in later behind the
-store API in `src/lib/store.tsx`.
+Check the amount, currency, merchant, date and direction before approving. Approval records one expense or cash receipt. Denial dismisses the alert. If two messages look alike, check the duplicate indicator before deciding. A phone token can send an alert for review. Posting money still requires signing in to the ledger.
 
-## Categories (strict, per PRD)
+In **Pending > Bank formats**, save a named template for each type of message your bank sends. For example, a purchase format could read `Card purchase of {currency} {amount} at {merchant} on {date}.` Use `{ignore}` for changing text such as a card ending or an available balance. Set a date order when the bank uses dates such as `04/11/2026`. Preview a sample to see exactly which fields will reach Pending. Preview text stays in the browser. Each account can keep multiple formats for the same sender and separate formats for other banks. Type or select the sender when pasting. Forwarded alerts already carry it.
 
-Food · Transportation · Lifestyle · Not a necessity · Sadqa · Not Settled
+Automatic intake requires the deployed HTTPS app and a sender-specific automation on the phone. The in-app guide at `/pending/setup` covers Tasker on Android and Shortcuts on iPhone. Each automation forwards new matching alerts. Manual paste works for older messages and for senders the phone cannot target. Use **Connected phones > Edit senders** to add another bank to an existing phone, then update the forwarding automation. Apply the tracked bank message and bank format migrations to the preview database before releasing the interface.
 
-## Scripts
+## Verification
 
-| Script | Purpose |
-| --- | --- |
-| `npm run dev` | Development server (webpack, HMR) |
-| `npm run build` | Production build (generates `public/sw.js`) |
-| `npm run start` | Serve production build |
-| `npm run lint` | ESLint (Next.js + React hooks) |
+`npm run lint` checks the source. `npm run typecheck` checks the app and the service worker. `npm test` runs the unit tests. Database integration cases require a disposable loopback PostgreSQL URL in `MASAREEF_TEST_DATABASE_URL`. See [release and testing instructions](docs/daftar-release.md) for the browser suite and deployment checks.
