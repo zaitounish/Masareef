@@ -4,6 +4,11 @@ import { PrismaAdapter } from "@auth/prisma-adapter";
 import EmailProvider from "next-auth/providers/email";
 import CredentialsProvider from "next-auth/providers/credentials";
 import { sendVerificationRequest } from "@/lib/email";
+import {
+  clearEmailCode,
+  normalizeEmailCode,
+  verifyEmailCode,
+} from "@/lib/email-code";
 import { prisma } from "@/lib/prisma";
 import { CATEGORY_COLORS, DEFAULT_CATEGORIES } from "@/lib/types";
 import { accountAppearance, avatarUrl } from "@/lib/account-profile";
@@ -15,6 +20,15 @@ export function devSignInEnabled() {
     !process.env.VERCEL &&
     process.env.ALLOW_DEV_SIGNIN === "1"
   );
+}
+
+async function clientIp() {
+  const hdrs = await headers();
+  return process.env.VERCEL
+    ? hdrs.get("x-vercel-forwarded-for")?.split(",")[0]?.trim()
+    : process.env.TRUST_PROXY_IP === "1"
+      ? hdrs.get("x-forwarded-for")?.split(",")[0]?.trim()
+      : undefined;
 }
 
 async function accountDefaults() {
@@ -130,6 +144,55 @@ export function getAuthOptions(): NextAuthOptions {
         maxAge: 30 * 60,
         sendVerificationRequest,
       }),
+      CredentialsProvider({
+        id: "email-code",
+        name: "Email code",
+        credentials: {
+          email: { type: "email" },
+          code: { type: "text" },
+        },
+        async authorize(credentials) {
+          const email = credentials?.email?.trim().toLowerCase();
+          const code = normalizeEmailCode(credentials?.code ?? "");
+          if (
+            !email ||
+            email.length > 254 ||
+            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+            !code
+          )
+            return null;
+          const addr = await rateLimit("email-otp", email, 5);
+          const ip = await clientIp();
+          const network = ip ? await rateLimit("email-otp-ip", ip, 25) : null;
+          if (!addr.allowed || (network && !network.allowed)) {
+            await clearEmailCode(email).catch(() => {});
+            throw new Error(
+              `RateLimit.${addr.allowed ? network?.retryAfter : addr.retryAfter}`,
+            );
+          }
+          const ok = await verifyEmailCode(email, code);
+          if (!ok) return null;
+          const existing = await prisma.user.findUnique({
+            where: { email },
+            select: profileFields,
+          });
+          if (existing) {
+            if (!existing.emailVerified) {
+              return prisma.user.update({
+                where: { id: existing.id },
+                data: { emailVerified: new Date() },
+                select: profileFields,
+              });
+            }
+            return existing;
+          }
+          return createAccount({
+            email,
+            name: null,
+            emailVerified: new Date(),
+          });
+        },
+      }),
     ],
     session: { strategy: "jwt", maxAge: 30 * 24 * 60 * 60 },
     pages: {
@@ -138,19 +201,21 @@ export function getAuthOptions(): NextAuthOptions {
       error: "/auth/error",
     },
     callbacks: {
-      async signIn({ user, email }) {
+      async signIn({ user, account, email }) {
+        if (
+          account?.provider === "email" &&
+          !email?.verificationRequest &&
+          user.email
+        ) {
+          await clearEmailCode(user.email).catch(() => {});
+        }
         if (!email?.verificationRequest || !user.email) return true;
         const addr = await rateLimit(
           "email",
           user.email.trim().toLowerCase(),
           5,
         );
-        const hdrs = await headers();
-        const ip = process.env.VERCEL
-          ? hdrs.get("x-vercel-forwarded-for")?.split(",")[0]?.trim()
-          : process.env.TRUST_PROXY_IP === "1"
-            ? hdrs.get("x-forwarded-for")?.split(",")[0]?.trim()
-            : undefined;
+        const ip = await clientIp();
         const network = ip ? await rateLimit("email-ip", ip, 25) : null;
         if (addr.allowed && (!network || network.allowed)) return true;
         const base =

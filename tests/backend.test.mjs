@@ -11,6 +11,9 @@ import { postgresConnection } from "../src/lib/postgres-connection.mjs";
 const load = createJiti(import.meta.url);
 const { normalizeVoiceDraft } = load("../src/lib/voice.ts");
 const { avatarUrl } = load("../src/lib/account-profile.ts");
+const { normalizeEmailCode, hashEmailCode } = load(
+  "../src/lib/email-code-core.ts",
+);
 
 test("voice drafts preserve uncertain amounts, per-item dates and cent precision", () => {
   const draft = normalizeVoiceDraft(
@@ -111,4 +114,28 @@ test("remote database TLS and legacy avatar URLs retain safe defaults", () => {
     /^\/api\/account\/avatar\?v=/,
   );
   assert.equal(avatarUrl("https://example.invalid/remote"), null);
+});
+
+test("email sign-in codes normalize Arabic-Indic digits and bind HMAC hashes to recipient and code", () => {
+  assert.equal(normalizeEmailCode("482 917"), "482917");
+  assert.equal(normalizeEmailCode("482-917"), "482917");
+  assert.equal(normalizeEmailCode("٤٨٢٩١٧"), "482917");
+  assert.equal(normalizeEmailCode("12345"), "");
+  assert.equal(normalizeEmailCode("1234567"), "");
+  assert.equal(normalizeEmailCode("abcdef"), "");
+
+  const previous = process.env.NEXTAUTH_SECRET;
+  process.env.NEXTAUTH_SECRET = randomBytes(32).toString("hex");
+  try {
+    const first = hashEmailCode("User@Example.COM ", "482917");
+    const same = hashEmailCode("user@example.com", "482917");
+    const otherEmail = hashEmailCode("other@example.com", "482917");
+    const otherCode = hashEmailCode("user@example.com", "482918");
+    assert.equal(first, same);
+    assert.notEqual(first, otherEmail);
+    assert.notEqual(first, otherCode);
+  } finally {
+    if (previous === undefined) delete process.env.NEXTAUTH_SECRET;
+    else process.env.NEXTAUTH_SECRET = previous;
+  }
 });

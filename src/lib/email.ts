@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { createTransport } from "nodemailer";
 import type { SendVerificationRequestParams } from "next-auth/providers/email";
+import { createEmailCode } from "@/lib/email-code";
 
 function escapeHtml(value: string) {
   return value
@@ -16,11 +17,17 @@ export async function sendVerificationRequest({
   provider,
 }: SendVerificationRequestParams) {
   const address = identifier.trim().toLowerCase();
+  const code = await createEmailCode(address);
+  const formatted = `${code.slice(0, 3)} ${code.slice(3)}`;
   const en = (await cookies()).get("masareef-language")?.value === "en";
   const title = en ? "Sign in to Masareef" : "تسجيل الدخول إلى مصاريف";
   const instructions = en
-    ? "Use this link to open your account."
-    : "استخدم الرابط ده عشان تفتح حسابك.";
+    ? "Use the 6-digit code in the app, or open this link to open your account."
+    : "اكتب الكود المكوّن من ٦ أرقام جوه التطبيق، أو افتح الرابط ده عشان تفتح حسابك.";
+  const codeLabel = en ? "Sign-in code" : "كود الدخول";
+  const expiry = en
+    ? "Valid for 15 minutes (single use)."
+    : "صالح لمدة ١٥ دقيقة (للاستخدام مرة واحدة).";
   const ignore = en
     ? "If you did not request this email, you can ignore it."
     : "لو ما طلبتش الرسالة دي، تقدر تتجاهلها.";
@@ -41,8 +48,8 @@ export async function sendVerificationRequest({
       from: provider.from,
       to: address,
       subject: title,
-      text: `${instructions}\n\n${url}\n\n${ignore}`,
-      html: `<div dir="${en ? "ltr" : "rtl"}" lang="${en ? "en" : "ar-EG"}" style="background:#F7F4EB;color:#202B36;padding:32px;font:16px/1.6 Arial,sans-serif"><div style="max-width:440px;margin:auto"><h1 style="font-size:26px">مصاريف · Masareef</h1><p>${instructions}</p><p><a href="${safe}" style="background:#254B8D;color:white;padding:10px 18px;display:inline-block;border-radius:4px">${title}</a></p><p><a href="${safe}" style="word-break:break-all;color:#254B8D">${safe}</a></p><p>${ignore}</p></div></div>`,
+      text: `${instructions}\n\n${codeLabel}: ${code}\n${expiry}\n\n${url}\n\n${ignore}`,
+      html: `<div dir="${en ? "ltr" : "rtl"}" lang="${en ? "en" : "ar-EG"}" style="background:#F7F4EB;color:#202B36;padding:32px;font:16px/1.6 Arial,sans-serif"><div style="max-width:440px;margin:auto"><h1 style="font-size:26px">مصاريف · Masareef</h1><p>${instructions}</p><div style="margin:18px 0;padding:16px 20px;background:#FFFDF8;border:1px solid #D8D1C2;border-radius:10px;text-align:center"><div style="font-size:12px;color:#5D6975;margin-bottom:6px">${codeLabel}</div><div dir="ltr" style="font-family:monospace;font-size:28px;font-weight:700;letter-spacing:6px;color:#202B36">${formatted}</div><div style="font-size:12px;color:#5D6975;margin-top:6px">${expiry}</div></div><p><a href="${safe}" style="background:#254B8D;color:white;padding:10px 18px;display:inline-block;border-radius:6px;text-decoration:none">${title}</a></p><p><a href="${safe}" style="word-break:break-all;color:#254B8D">${safe}</a></p><p>${ignore}</p></div></div>`,
     });
     if (result.rejected.length) throw new Error("Mail delivery was rejected.");
   } finally {

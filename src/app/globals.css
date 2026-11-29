@@ -770,6 +770,19 @@ legend {
   line-height: 1.22;
   letter-spacing: -0.025em;
 }
+.otp-input {
+  text-align: center;
+  font-size: 1.45rem;
+  font-weight: 650;
+  letter-spacing: 0.28em;
+  font-variant-numeric: tabular-nums;
+  padding-inline-start: 0.28em;
+}
+.auth-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  gap: 0.6rem;
+}
 .ledger-sheet {
   position: relative;
   background: var(--surface);
