@@ -57,10 +57,17 @@ function parseVoiceAmount(supplied: unknown) {
   return positiveMoney.safeParse(candidate);
 }
 
+function defaultVoiceCategory(categories: string[]) {
+  return categories.includes("Not Settled")
+    ? "Not Settled"
+    : (categories[0] ?? "Not Settled");
+}
+
 function resolveVoiceCategory(raw: unknown, categories: string[]) {
-  if (typeof raw !== "string") return "Not Settled";
+  const fallback = defaultVoiceCategory(categories);
+  if (typeof raw !== "string") return fallback;
   const trimmed = raw.trim();
-  if (!trimmed) return "Not Settled";
+  if (!trimmed) return fallback;
   const exact = categories.find((c) => c.toLowerCase() === trimmed.toLowerCase());
   if (exact) return exact;
   const mapped = arabicCategoryMap[trimmed] ?? arabicCategoryMap[trimmed.toLowerCase()];
@@ -68,7 +75,7 @@ function resolveVoiceCategory(raw: unknown, categories: string[]) {
     const matched = categories.find((c) => c.toLowerCase() === mapped.toLowerCase());
     if (matched) return matched;
   }
-  return "Not Settled";
+  return fallback;
 }
 
 export function normalizeVoiceDraft(
@@ -88,7 +95,7 @@ export function normalizeVoiceDraft(
       Items: [] as VoiceItem[],
       Amount: null,
       Description: "",
-      Category: "Not Settled",
+      Category: defaultVoiceCategory(categories),
       Date: today,
     };
   }

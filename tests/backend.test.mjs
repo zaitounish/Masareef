@@ -79,6 +79,16 @@ test("voice drafts preserve uncertain amounts, per-item dates and cent precision
   assert.equal(resilient.Items.length, 1);
   assert.equal(resilient.Items[0].Amount, 1200.5);
   assert.equal(resilient.Items[0].Category, "Food");
+
+  const withoutUnsettled = normalizeVoiceDraft(
+    JSON.stringify({
+      Items: [{ Amount: 50, Description: "Snack", Category: "Unknown" }],
+    }),
+    "snack",
+    ["Food", "Pharmacy"],
+    "2026-11-19",
+  );
+  assert.equal(withoutUnsettled.Items[0].Category, "Food");
 });
 
 test("provider encryption binds ciphertext to its owner and provider", () => {

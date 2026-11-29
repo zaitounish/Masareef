@@ -186,14 +186,25 @@ export function GoalForm({
       save={(data, key) => {
         const title = fieldText(data, "title");
         const targetAmount = Number(data.get("target"));
+        const savedRaw = fieldText(data, "saved");
+        const currentAmount = savedRaw === "" ? 0 : Number(savedRaw);
         const targetDate = fieldText(data, "date") || null;
         if (goal)
           return mutate((ledger) =>
-            updateGoal(goal.id, { title, targetAmount, targetDate }, ledger),
+            updateGoal(
+              goal.id,
+              { title, targetAmount, currentAmount, targetDate },
+              ledger,
+            ),
           );
         return mutate((ledger) =>
           createGoal(
-            { title, targetAmount, targetDate: targetDate ?? undefined },
+            {
+              title,
+              targetAmount,
+              currentAmount,
+              targetDate: targetDate ?? undefined,
+            },
             key,
             ledger,
           ),
@@ -214,6 +225,19 @@ export function GoalForm({
         label={w("Amount to save", "المبلغ المستهدف")}
         value={goal?.targetAmount}
       />
+      <AmountField
+        name="saved"
+        label={w("Current saved amount", "المبلغ المحوّش حالياً")}
+        value={goal?.currentAmount ?? 0}
+        required={false}
+        allowZero
+      />
+      <p className="muted">
+        {w(
+          "Adjust this directly if you spent from savings or already had money set aside.",
+          "تقدر تعدّل المبلغ ده مباشرة لو صرفت من التحويش أو معاك مبلغ محوّشه قبل كده.",
+        )}
+      </p>
       <label className="field">
         {w("Target date (optional)", "تاريخ الهدف (اختياري)")}
         <input

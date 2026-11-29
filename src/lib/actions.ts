@@ -43,7 +43,6 @@ import {
   gameyaSchema,
   goalSchema,
   installmentSchema,
-  moneySchema,
   monthSchema,
   monthlySettingsSchema,
   positiveMoney,
@@ -271,12 +270,18 @@ export async function archiveCategory(id: string, archived = true, expected?: Le
   return ledgerWrite(userId, expected, async (tx) => {
     const item = await tx.category.findFirst({ where: { id, userId } });
     if (!item) missing("Category");
-    if (archived && item.isDefault)
-      throw new LedgerError("Built-in categories must remain available", 409);
+    const nextArchived = z.boolean().parse(archived);
+    if (nextArchived) {
+      const remaining = await tx.category.count({
+        where: { userId, archived: false, id: { not: id } },
+      });
+      if (remaining === 0)
+        throw new LedgerError("Keep at least one active category", 409);
+    }
     return serializeCategory(
       await tx.category.update({
         where: { id },
-        data: { archived: z.boolean().parse(archived) },
+        data: { archived: nextArchived },
       }),
     );
   });
@@ -504,7 +509,12 @@ export async function getGoals() {
   ).map(serializeGoal);
 }
 export async function createGoal(
-  input: { title: string; targetAmount: number; targetDate?: string | null },
+  input: {
+    title: string;
+    targetAmount: number;
+    currentAmount?: number;
+    targetDate?: string | null;
+  },
   operationKey?: string,
   expected?: LedgerContext,
 ) {
@@ -518,7 +528,7 @@ export async function createGoal(
             userId,
             title: g.title,
             targetAmount: g.targetAmount,
-            currentAmount: 0,
+            currentAmount: g.currentAmount ?? 0,
             targetDate: g.targetDate ? instant(g.targetDate) : null,
           },
         }),
@@ -537,29 +547,21 @@ export async function updateGoal(
   expected?: LedgerContext,
 ) {
   const userId = await ownerId(),
-    g = goalSchema
-      .partial()
-      .extend({ currentAmount: moneySchema.optional() })
-      .parse(input);
+    g = goalSchema.partial().parse(input);
   return ledgerWrite(userId, expected, async (tx) => {
     const goal = await tx.goal.findFirst({
       where: { id, userId, archived: false },
     });
     if (!goal) missing("Goal");
-    if (
-      g.currentAmount !== undefined &&
-      g.currentAmount !== Number(goal.currentAmount)
-    )
-      throw new LedgerError(
-        "Use a deposit or reverse a transfer to change the saved balance",
-        409,
-      );
     return serializeGoal(
       await tx.goal.update({
         where: { id },
         data: {
           title: g.title,
           targetAmount: g.targetAmount,
+          ...(g.currentAmount === undefined
+            ? {}
+            : { currentAmount: g.currentAmount }),
           ...(g.targetDate === undefined
             ? {}
             : { targetDate: g.targetDate ? instant(g.targetDate) : null }),
@@ -717,7 +719,8 @@ export async function createInstallment(
   return ledgerWrite(userId, expected, (tx) =>
     once(tx, userId, operationKey, "installment", d, async () => {
       const category = d.category ?? "Instalments";
-      await requireCategory(tx, userId, category);
+      if (d.category) await requireCategory(tx, userId, d.category);
+      else await ensureCategories(tx, userId);
       return serializeInstallment(
         await tx.installment.create({
           data: {
@@ -742,7 +745,8 @@ export async function createRecurringExpense(
   return ledgerWrite(userId, expected, (tx) =>
     once(tx, userId, operationKey, "recurring", d, async () => {
       const category = d.category ?? "Bills";
-      await requireCategory(tx, userId, category);
+      if (d.category) await requireCategory(tx, userId, d.category);
+      else await ensureCategories(tx, userId);
       return serializeRecurringExpense(
         await tx.recurringExpense.create({
           data: {

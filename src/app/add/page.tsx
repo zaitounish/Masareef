@@ -336,6 +336,9 @@ function EntryEditor({
     if (!response.ok) throw await failure(response);
     const result = await response.json();
     if (controller.signal.aborted || !stillHere.current) return;
+    const fallbackCategory = allowed.includes("Not Settled")
+      ? "Not Settled"
+      : (allowed[0] ?? "");
     const items: DraftItem[] = Array.isArray(result.Items) ? result.Items : [];
     const rows = items.map((item) => ({
       amount:
@@ -346,7 +349,7 @@ function EntryEditor({
         typeof item.Description === "string" ? item.Description : text,
       category: allowed.includes(item.Category || "")
         ? item.Category!
-        : "Not Settled",
+        : fallbackCategory,
       date: item.DateNeedsReview
         ? ""
         : typeof item.Date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.Date)
@@ -362,7 +365,7 @@ function EntryEditor({
             {
               amount: "",
               description: text,
-              category: "Not Settled",
+              category: fallbackCategory,
               date: cairoDate(),
             },
           ],

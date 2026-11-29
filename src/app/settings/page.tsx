@@ -116,6 +116,9 @@ export default function AccountPage() {
     setSettings(result);
     await update();
   };
+  const activeCategoryCount = overview
+    ? overview.categories.filter((c) => !c.archived).length
+    : 0;
   return (
     <main className="page account-page">
       <PageHeading
@@ -362,23 +365,23 @@ export default function AccountPage() {
                         </span>
                       )}
                     </span>
-                    {!c.isDefault && (
-                      <button
-                        className="text-action"
-                        disabled={changing}
-                        onClick={() =>
-                          change(() =>
-                            mutate((ledger) =>
-                              archiveCategory(c.id, !c.archived, ledger),
-                            ),
-                          )
-                        }
-                      >
-                        {c.archived
-                          ? w("Restore", "استرجاع")
-                          : w("Archive", "أرشفة")}
-                      </button>
-                    )}
+                    <button
+                      className="text-action"
+                      disabled={
+                        changing || (!c.archived && activeCategoryCount <= 1)
+                      }
+                      onClick={() =>
+                        change(() =>
+                          mutate((ledger) =>
+                            archiveCategory(c.id, !c.archived, ledger),
+                          ),
+                        )
+                      }
+                    >
+                      {c.archived
+                        ? w("Restore", "استرجاع")
+                        : w("Archive", "أرشفة")}
+                    </button>
                   </li>
                 ))}
               </ul>

@@ -42,6 +42,7 @@ export const transactionSchema = z.object({
 export const goalSchema = z.object({
   title: nameSchema,
   targetAmount: positiveMoney,
+  currentAmount: moneySchema.optional(),
   targetDate: civilDate.nullable().optional(),
 });
 export const monthlySettingsSchema = z.object({
