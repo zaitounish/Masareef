@@ -7,6 +7,7 @@ import { assertSameOrigin, readJsonBody } from "@/lib/finance-http";
 import { cairoDate } from "@/lib/finance";
 import { civilDate } from "@/lib/validation";
 import {
+  extractGeminiText,
   geminiEndpoint,
   normalizeVoiceDraft,
   providerJson,
@@ -49,8 +50,16 @@ export async function POST(req: Request) {
         "missing_key",
         "Configure a voice provider in Account.",
       );
-    const quota = await rateLimit("extraction", id, 60);
+    const quota = await rateLimit(
+      "extraction",
+      id,
+      keys.usingSharedFallback ? 20 : 60,
+    );
     if (!quota.allowed) return limitedResponse(quota.retryAfter);
+    if (keys.usingSharedFallback) {
+      const sharedQuota = await rateLimit("extraction-shared", "global", 200);
+      if (!sharedQuota.allowed) return limitedResponse(sharedQuota.retryAfter);
+    }
     await ensureCategories(prisma, id);
     const categories = (
       await prisma.category.findMany({
@@ -108,9 +117,7 @@ Select a category from ${JSON.stringify(categories)}. Charity is Sadqa. Unclear 
           generationConfig: { responseMimeType: "application/json" },
         }),
       });
-      const parts: { text?: string }[] =
-        result?.candidates?.[0]?.content?.parts ?? [];
-      draft = normalize(parts.map((part) => part.text ?? "").join(""));
+      draft = normalize(extractGeminiText(result));
     }
     if (!draft)
       return voiceError(

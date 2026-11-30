@@ -9,7 +9,12 @@ import {
 import { postgresConnection } from "../src/lib/postgres-connection.mjs";
 
 const load = createJiti(import.meta.url);
-const { normalizeVoiceDraft } = load("../src/lib/voice.ts");
+const {
+  normalizeVoiceDraft,
+  geminiEndpoint,
+  selectProviderKeys,
+  extractGeminiText,
+} = load("../src/lib/voice.ts");
 const { avatarUrl } = load("../src/lib/account-profile.ts");
 const { normalizeEmailCode, hashEmailCode } = load(
   "../src/lib/email-code-core.ts",
@@ -148,4 +153,48 @@ test("email sign-in codes normalize Arabic-Indic digits and bind HMAC hashes to 
     if (previous === undefined) delete process.env.NEXTAUTH_SECRET;
     else process.env.NEXTAUTH_SECRET = previous;
   }
+});
+
+test("shared Gemini fallback activates only when personal keys are absent and Gemini text skips thoughts", () => {
+  const prevModel = process.env.GEMINI_MODEL;
+  delete process.env.GEMINI_MODEL;
+  try {
+    assert.match(geminiEndpoint(), /models\/gemini-3\.5-flash-lite:generateContent$/);
+    process.env.GEMINI_MODEL = "gemini-custom";
+    assert.match(geminiEndpoint(), /models\/gemini-custom:generateContent$/);
+  } finally {
+    if (prevModel === undefined) delete process.env.GEMINI_MODEL;
+    else process.env.GEMINI_MODEL = prevModel;
+  }
+
+  assert.deepEqual(
+    selectProviderKeys({ groqKey: "", geminiKey: "" }, " server-fallback "),
+    { groqKey: "", geminiKey: "server-fallback", usingSharedFallback: true },
+  );
+  assert.deepEqual(
+    selectProviderKeys({ groqKey: "", geminiKey: "user-gemini" }, "server-fallback"),
+    { groqKey: "", geminiKey: "user-gemini", usingSharedFallback: false },
+  );
+  assert.deepEqual(
+    selectProviderKeys({ groqKey: "user-groq", geminiKey: "" }, "server-fallback"),
+    { groqKey: "user-groq", geminiKey: "server-fallback", usingSharedFallback: false },
+  );
+  assert.deepEqual(
+    selectProviderKeys({ groqKey: "", geminiKey: "" }, ""),
+    { groqKey: "", geminiKey: "", usingSharedFallback: false },
+  );
+
+  const text = extractGeminiText({
+    candidates: [
+      {
+        content: {
+          parts: [
+            { thought: true, text: "thinking..." },
+            { text: '{"Items":[{"Amount":25,"Description":"Tea"}]}' },
+          ],
+        },
+      },
+    ],
+  });
+  assert.equal(text, '{"Items":[{"Amount":25,"Description":"Tea"}]}');
 });

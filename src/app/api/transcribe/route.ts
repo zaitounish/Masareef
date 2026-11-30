@@ -3,7 +3,12 @@ import { resolveUserKeys } from "@/lib/api-keys";
 import { rateLimit, limitedResponse } from "@/lib/rate-limit";
 import { assertSameOrigin } from "@/lib/finance-http";
 import { LedgerError } from "@/lib/finance-db";
-import { geminiEndpoint, providerJson, voiceError } from "@/lib/voice";
+import {
+  extractGeminiText,
+  geminiEndpoint,
+  providerJson,
+  voiceError,
+} from "@/lib/voice";
 
 export const runtime = "nodejs";
 const MAX_BYTES = 4_000_000;
@@ -128,8 +133,20 @@ export async function POST(req: Request) {
         "missing_key",
         "Configure a voice provider in Account.",
       );
-    const quota = await rateLimit("transcription", id, 60);
+    const quota = await rateLimit(
+      "transcription",
+      id,
+      keys.usingSharedFallback ? 20 : 60,
+    );
     if (!quota.allowed) return limitedResponse(quota.retryAfter);
+    if (keys.usingSharedFallback) {
+      const sharedQuota = await rateLimit(
+        "transcription-shared",
+        "global",
+        200,
+      );
+      if (!sharedQuota.allowed) return limitedResponse(sharedQuota.retryAfter);
+    }
     let text = "";
     if (keys.groqKey) {
       const body = new FormData();
@@ -173,12 +190,7 @@ export async function POST(req: Request) {
           ],
         }),
       });
-      const parts: { text?: string }[] =
-        data?.candidates?.[0]?.content?.parts ?? [];
-      text = parts
-        .map((part) => part.text ?? "")
-        .join("")
-        .trim();
+      text = extractGeminiText(data).trim();
     }
     if (!text)
       return voiceError(

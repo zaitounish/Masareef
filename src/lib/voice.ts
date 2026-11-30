@@ -10,9 +10,49 @@ export type VoiceItem = {
 
 export function geminiEndpoint() {
   const model = encodeURIComponent(
-    process.env.GEMINI_MODEL || "gemini-2.5-flash-lite",
+    process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
   );
   return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+}
+
+/**
+ * Selects provider keys for voice requests, falling back to the server-managed
+ * Gemini key only when a user has not configured their own keys.
+ */
+export function selectProviderKeys(
+  user: { groqKey: string; geminiKey: string },
+  fallbackGeminiKey: string,
+) {
+  const fallback = fallbackGeminiKey.trim();
+  const groqKey = user.groqKey;
+  const geminiKey = user.geminiKey || fallback;
+  return {
+    groqKey,
+    geminiKey,
+    usingSharedFallback: !groqKey && !user.geminiKey && Boolean(fallback),
+  };
+}
+
+/** Extracts text parts from a Gemini response while skipping internal thought blocks. */
+export function extractGeminiText(data: unknown): string {
+  if (!data || typeof data !== "object") return "";
+  const candidates = (data as { candidates?: unknown }).candidates;
+  if (!Array.isArray(candidates) || !candidates.length) return "";
+  const content = (candidates[0] as { content?: unknown } | undefined)?.content;
+  const parts =
+    content && typeof content === "object"
+      ? (content as { parts?: unknown }).parts
+      : null;
+  if (!Array.isArray(parts)) return "";
+  return parts
+    .filter(
+      (part): part is { text?: unknown; thought?: unknown } =>
+        Boolean(part) &&
+        typeof part === "object" &&
+        (part as { thought?: unknown }).thought !== true,
+    )
+    .map((part) => (typeof part.text === "string" ? part.text : ""))
+    .join("");
 }
 
 const arabicCategoryMap: Record<string, string> = {

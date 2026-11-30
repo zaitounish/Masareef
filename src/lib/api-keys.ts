@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import type { ProviderName } from "@/lib/account-profile";
 import { encryptProviderKey, decryptProviderKey } from "./provider-cipher.mjs";
+import { selectProviderKeys } from "./voice";
 
 const columns = { groq: "groqKey", gemini: "geminiKey" } as const;
 export { encryptProviderKey };
@@ -39,5 +40,9 @@ export async function resolveUserKeys(userId: string) {
     readKey(userId, "groq", user.groqKey),
     readKey(userId, "gemini", user.geminiKey),
   ]);
-  return { groqKey, geminiKey, currency: user.currency };
+  const resolved = selectProviderKeys(
+    { groqKey, geminiKey },
+    process.env.GEMINI_API_KEY ?? "",
+  );
+  return { ...resolved, currency: user.currency };
 }

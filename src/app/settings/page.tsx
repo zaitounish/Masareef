@@ -290,8 +290,8 @@ export default function AccountPage() {
             />
             <p className="section-note">
               {w(
-                "Connect a provider to turn voice notes into expenses.",
-                "اربط خدمة عشان تحوّل التسجيلات لمصاريف.",
+                "Voice notes work automatically using Masareef's built-in service. Connecting your own key is optional for higher limits.",
+                "التسجيل الصوتي شغّال تلقائياً بالخدمة المدمجة في مصاريف. ربط مفتاحك الشخصي اختياري لو حابب حدود استخدام أكبر.",
               )}
             </p>
             {settings &&
