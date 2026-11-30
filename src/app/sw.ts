@@ -34,7 +34,7 @@ const serwist = new Serwist({
     {
       matcher: ({ sameOrigin, url }) => sameOrigin && publicAsset(url.pathname),
       handler: new CacheFirst({
-        cacheName: "masareef-public-v2",
+        cacheName: "masareef-public-v3",
         plugins: [
           new ExpirationPlugin({ maxEntries: 100, maxAgeSeconds: 7 * 86400 }),
         ],
@@ -53,6 +53,7 @@ serwist.setCatchHandler(async ({ request }) => {
 });
 
 const retiredCaches = new Set([
+  "masareef-public-v2",
   "apis",
   "pages",
   "pages-rsc",

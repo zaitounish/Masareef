@@ -34,6 +34,19 @@ export const metadata: Metadata = {
   description:
     "Your household ledger. Record expenses, plan your budget and see where your money goes.",
   manifest: "/manifest.webmanifest",
+  icons: {
+    icon: [
+      { url: "/icon.svg?v=daftar2", type: "image/svg+xml" },
+      { url: "/icon-192x192.png?v=daftar2", sizes: "192x192", type: "image/png" },
+    ],
+    apple: [
+      {
+        url: "/apple-touch-icon.png?v=daftar2",
+        sizes: "180x180",
+        type: "image/png",
+      },
+    ],
+  },
   robots: { index: false, follow: false },
   openGraph: {
     type: "website",
