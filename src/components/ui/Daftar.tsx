@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "@/lib/i18n/context";
 import { formatMoney } from "@/lib/finance";
+import { useOptionalStore } from "@/lib/store";
 
 const paths = {
   today: "M3 10.5 12 3l9 7.5M5 9.5V21h5v-6h4v6h5V9.5",
@@ -55,6 +56,9 @@ const paths = {
   inbox: "M3.5 13.5 7 5h10l3.5 8.5V19h-17v-5.5Zm0 0h5l1.75 2.5h3.5l1.75-2.5h5",
   cashIn: "M6 6v12h12m-12 0L18 6",
   cashOut: "M6 6h12v12m0-12L6 18",
+  eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
+  eyeOff:
+    "M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a18.5 18.5 0 0 1-4 4.8M6.6 6.6C4 8.3 2 12 2 12s3.5 7 10 7a10 10 0 0 0 4.1-.9",
 };
 export type IconName = keyof typeof paths;
 
@@ -146,8 +150,42 @@ export function Money({
   amount: number;
   currency?: string;
 }) {
-  const { language } = useTranslation();
-  return <bdi className="money">{formatMoney(amount, currency, language)}</bdi>;
+  const { language, isRTL: ar } = useTranslation();
+  const store = useOptionalStore();
+  const discreetMode = store?.discreetMode ?? false;
+  const discreetVersion = store?.discreetVersion ?? 0;
+  const [peekedAt, setPeekedAt] = useState<number | null>(null);
+  const formatted = formatMoney(amount, currency, language);
+  const masked = discreetMode && peekedAt !== discreetVersion;
+
+  if (!discreetMode) {
+    return <bdi className="money">{formatted}</bdi>;
+  }
+
+  return (
+    <bdi
+      className="money discreet-peek"
+      aria-label={formatted}
+      title={
+        masked
+          ? ar
+            ? "اضغط لإظهار المبلغ"
+            : "Click to peek"
+          : ar
+            ? "اضغط لإخفاء المبلغ"
+            : "Click to hide"
+      }
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setPeekedAt((prev) =>
+          prev === discreetVersion ? null : discreetVersion,
+        );
+      }}
+    >
+      {masked ? "••••" : formatted}
+    </bdi>
+  );
 }
 export function Dialog({
   title,
@@ -203,26 +241,7 @@ export function Dialog({
     </dialog>
   );
 }
-export function categoryLabel(name: string, ar: boolean) {
-  if (!ar) return name;
-  const labels: Record<string, string> = {
-    Food: "أكل وشرب",
-    Transportation: "مواصلات",
-    Lifestyle: "أسلوب الحياة",
-    "Not a necessity": "كماليات",
-    Sadqa: "صدقة",
-    "Not Settled": "غير مصنف",
-    Instalments: "أقساط",
-    Installments: "أقساط",
-    Bills: "فواتير",
-    "Gam'eya": "جمعية",
-    Savings: "ادخار",
-    "Bank income": "دخل بنكي",
-    Pharmacy: "صيدلية",
-    Groceries: "بقالة",
-  };
-  return labels[name] || name;
-}
+export { categoryLabel } from "@/lib/i18n/categories";
 export function displayDate(
   date: string,
   ar: boolean,

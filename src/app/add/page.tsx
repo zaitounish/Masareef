@@ -3,17 +3,30 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
-import { bulkCreateTransactions, createTransaction } from "@/lib/actions";
+import {
+  bulkCreateTransactions,
+  createTransaction,
+  getFrequentMerchants,
+} from "@/lib/actions";
+import { saveAccountSettings } from "@/lib/account-actions";
 import { cairoDate } from "@/lib/finance";
+import { enqueueOfflineEntries } from "@/lib/offline-cache";
 import {
   listDeviceDrafts,
   openDeviceDraft,
   writeDeviceDraft,
 } from "@/lib/device-draft";
 import { useTranslation } from "@/lib/i18n/context";
+import { localizeError } from "@/lib/i18n/error-messages";
+import { evaluateMathExpression } from "@/lib/math-input";
 import { useStore } from "@/lib/store";
-import { DEFAULT_CATEGORIES } from "@/lib/types";
-import { displayDate, Icon, PageHeading } from "@/components/ui/Daftar";
+import { DEFAULT_CATEGORIES, type ExpenseDraft } from "@/lib/types";
+import {
+  categoryLabel,
+  displayDate,
+  Icon,
+  PageHeading,
+} from "@/components/ui/Daftar";
 import {
   ExpenseFields,
   type ExpenseFieldsValue,
@@ -21,6 +34,7 @@ import {
 import { LoadingRows, SyncError } from "@/components/ui/LedgerViews";
 
 type Mode = "manual" | "voice";
+type EntryType = "expense" | "receipt" | "refund";
 type Draft = ExpenseFieldsValue & {
   mode: Mode;
   items: ExpenseFieldsValue[];
@@ -42,7 +56,52 @@ type DraftItem = {
   Category?: string;
   Date?: string;
   DateNeedsReview?: boolean;
+  Kind?: "expense" | "receipt" | "refund";
 };
+
+function normalizeEntryType(value: unknown): EntryType {
+  return value === "receipt" || value === "refund" ? value : "expense";
+}
+
+async function prepareImageForUpload(file: File): Promise<Blob> {
+  if (
+    typeof document === "undefined" ||
+    typeof URL === "undefined" ||
+    typeof URL.createObjectURL !== "function"
+  ) {
+    return file;
+  }
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Image load failed"));
+      el.src = objectUrl;
+    });
+    const maxDim = 1600;
+    const needsResize = img.width > maxDim || img.height > maxDim;
+    const needsCompress = file.size > 2 * 1024 * 1024;
+    if (!needsResize && !needsCompress) return file;
+    const scale = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
+    const width = Math.max(1, Math.round(img.width * scale));
+    const height = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    ctx.drawImage(img, 0, 0, width, height);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.82),
+    );
+    return blob && blob.size > 0 ? blob : file;
+  } catch {
+    return file;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
 
 function blankDraft(category = ""): Draft {
   return {
@@ -50,6 +109,10 @@ function blankDraft(category = ""): Draft {
     description: "",
     category,
     date: cairoDate(),
+    kind: "expense",
+    notes: "",
+    originalAmount: "",
+    originalCurrency: "",
     mode: "voice",
     items: [],
     transcript: "",
@@ -63,10 +126,17 @@ function readDraft(raw: string | null, category: string) {
     if (!raw) return fresh;
     const saved = JSON.parse(raw);
     if (!saved || typeof saved !== "object") return fresh;
-    const fields = (row: Partial<ExpenseFieldsValue>) => ({
+    const fields = (row: Partial<ExpenseFieldsValue>): ExpenseFieldsValue => ({
       amount: typeof row.amount === "string" ? row.amount : "",
       description: typeof row.description === "string" ? row.description : "",
       category: typeof row.category === "string" ? row.category : category,
+      kind: normalizeEntryType(row.kind),
+      notes: typeof row.notes === "string" ? row.notes : "",
+      walletId: typeof row.walletId === "string" ? row.walletId : undefined,
+      originalAmount:
+        typeof row.originalAmount === "string" ? row.originalAmount : "",
+      originalCurrency:
+        typeof row.originalCurrency === "string" ? row.originalCurrency : "",
       date:
         row.date === ""
           ? ""
@@ -105,6 +175,7 @@ function meaningful(draft: Draft) {
   return Boolean(
     draft.amount ||
       draft.description ||
+      draft.notes ||
       draft.items.length ||
       draft.transcript ||
       draft.attempted,
@@ -176,6 +247,14 @@ function EntryEditor({
   const allowed = overview?.categories
     .filter((c) => !c.archived)
     .map((c) => c.name) || [...DEFAULT_CATEGORIES];
+  const activeWallets =
+    overview?.wallets?.filter((w) => !w.archived) ?? [];
+  const defaultWalletId =
+    activeWallets.find((w) => w.isDefault)?.id ?? "";
+  const optionsForKind = (entryKind: EntryType) =>
+    entryKind === "receipt"
+      ? ["Bank income", ...allowed.filter((c) => c !== "Bank income")]
+      : allowed;
   const currency = overview?.currency || "";
   const [initialSlot] = useState(() => {
     const first = openDeviceDraft(owner);
@@ -208,23 +287,39 @@ function EntryEditor({
         }
       : existing;
   });
+  const [userToggledMode, setUserToggledMode] = useState(false);
   const [stage, setStage] = useState<Stage>("idle");
   const [seconds, setSeconds] = useState(0);
   const [busy, setBusy] = useState(false);
   const [online, setOnline] = useState(true);
   const [error, setError] = useState<Message | null>(null);
+  const [keyWarning, setKeyWarning] = useState(false);
   const [saved, setSaved] = useState(0);
+  const [queuedNotice, setQueuedNotice] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [storageFailed, setStorageFailed] = useState(false);
+  const [quickText, setQuickText] = useState("");
+  const [merchants, setMerchants] = useState<
+    Array<{ description: string; category: string }>
+  >([]);
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const request = useRef<AbortController | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const deviceRun = useRef(0);
   const startedAt = useRef(0);
   const lock = useRef(false);
   const starting = useRef(false);
   const stillHere = useRef(true);
   const formRef = useRef<HTMLFormElement>(null);
+
+  const effectiveMode: Mode =
+    !initialMode &&
+    !meaningful(draft) &&
+    !userToggledMode &&
+    overview?.preferredAddMode
+      ? overview.preferredAddMode
+      : draft.mode;
 
   useEffect(() => {
     stillHere.current = true;
@@ -239,6 +334,11 @@ function EntryEditor({
     window.addEventListener("online", syncNetwork);
     window.addEventListener("offline", syncNetwork);
     window.addEventListener("storage", syncDrafts);
+    void getFrequentMerchants(owner)
+      .then((rows) => {
+        if (stillHere.current) setMerchants(rows);
+      })
+      .catch(() => {});
     return () => {
       stillHere.current = false;
       generation.current++;
@@ -281,9 +381,11 @@ function EntryEditor({
   }
   function change(patch: Partial<Draft>) {
     setSaved(0);
+    setQueuedNotice(false);
     setError(null);
     persist({
       ...draft,
+      mode: effectiveMode,
       ...patch,
       attempted: false,
       operationKey: "",
@@ -336,26 +438,34 @@ function EntryEditor({
     if (!response.ok) throw await failure(response);
     const result = await response.json();
     if (controller.signal.aborted || !stillHere.current) return;
+    if (result?.warning === "personal_key_auth_failed") setKeyWarning(true);
     const fallbackCategory = allowed.includes("Not Settled")
       ? "Not Settled"
       : (allowed[0] ?? "");
     const items: DraftItem[] = Array.isArray(result.Items) ? result.Items : [];
-    const rows = items.map((item) => ({
-      amount:
-        typeof item.Amount === "number" && item.Amount > 0
-          ? String(item.Amount)
-          : "",
-      description:
-        typeof item.Description === "string" ? item.Description : text,
-      category: allowed.includes(item.Category || "")
-        ? item.Category!
-        : fallbackCategory,
-      date: item.DateNeedsReview
-        ? ""
-        : typeof item.Date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.Date)
-          ? item.Date
-          : cairoDate(),
-    }));
+    const rows: ExpenseFieldsValue[] = items.map((item) => {
+      const itemKind = normalizeEntryType(item.Kind);
+      const validCats = optionsForKind(itemKind);
+      return {
+        amount:
+          typeof item.Amount === "number" && item.Amount > 0
+            ? String(item.Amount)
+            : "",
+        description:
+          typeof item.Description === "string" ? item.Description : text,
+        category: validCats.includes(item.Category || "")
+          ? item.Category!
+          : fallbackCategory,
+        kind: itemKind,
+        notes: "",
+        date: item.DateNeedsReview
+          ? ""
+          : typeof item.Date === "string" &&
+              /^\d{4}-\d{2}-\d{2}$/.test(item.Date)
+            ? item.Date
+            : cairoDate(),
+      };
+    });
     persist({
       ...base,
       mode: "voice",
@@ -366,6 +476,8 @@ function EntryEditor({
               amount: "",
               description: text,
               category: fallbackCategory,
+              kind: "expense",
+              notes: "",
               date: cairoDate(),
             },
           ],
@@ -464,6 +576,7 @@ function EntryEditor({
     const controller = new AbortController();
     request.current = controller;
     setStage("transcribing");
+    setKeyWarning(false);
     try {
       const body = new FormData();
       body.set("file", blob, name);
@@ -474,8 +587,10 @@ function EntryEditor({
         signal: controller.signal,
       });
       if (!response.ok) throw await failure(response);
-      const { text } = await response.json();
+      const result = await response.json();
       if (controller.signal.aborted || !stillHere.current) return;
+      if (result?.warning === "personal_key_auth_failed") setKeyWarning(true);
+      const text = result?.text;
       if (typeof text !== "string" || !text.trim())
         throw {
           text: w(
@@ -506,6 +621,7 @@ function EntryEditor({
       return;
     setSaved(0);
     setError(null);
+    setKeyWarning(false);
     if (
       !navigator.mediaDevices?.getUserMedia ||
       typeof MediaRecorder === "undefined"
@@ -592,7 +708,8 @@ function EntryEditor({
       if (stillHere.current && run === deviceRun.current) {
         const denied =
           err instanceof DOMException &&
-          (err.name === "NotAllowedError" || err.name === "PermissionDeniedError");
+          (err.name === "NotAllowedError" ||
+            err.name === "PermissionDeniedError");
         setError({
           text: denied
             ? w(
@@ -623,6 +740,7 @@ function EntryEditor({
       return;
     }
     setError(null);
+    setKeyWarning(false);
     const controller = new AbortController();
     request.current = controller;
     try {
@@ -631,9 +749,165 @@ function EntryEditor({
       handleVoiceError(reason, controller);
     }
   }
+  async function extractQuickText() {
+    if (stage !== "idle" || busy) return;
+    const clean = quickText.trim();
+    if (!clean) {
+      setError({
+        text: w(
+          "Enter a note before extracting.",
+          "اكتب ملاحظة الأول قبل استخراج المصاريف.",
+        ),
+      });
+      return;
+    }
+    setError(null);
+    setQueuedNotice(false);
+    setKeyWarning(false);
+    const controller = new AbortController();
+    request.current = controller;
+    try {
+      await extract(clean, { ...draft, mode: "voice" }, controller);
+      if (stillHere.current) setQuickText("");
+    } catch (reason) {
+      handleVoiceError(reason, controller);
+    }
+  }
+  async function scanImage(file: File) {
+    if (stage !== "idle" || busy) return;
+    setError(null);
+    setSaved(0);
+    setQueuedNotice(false);
+    setKeyWarning(false);
+    const controller = new AbortController();
+    request.current = controller;
+    setStage("extracting");
+    try {
+      const prepared = await prepareImageForUpload(file);
+      if (prepared.size > 5 * 1024 * 1024) {
+        throw {
+          text: w(
+            "This image is too large. Choose an image up to 5 MB.",
+            "الصورة كبيرة. اختار صورة حجمها لحد ٥ ميجابايت.",
+          ),
+        };
+      }
+      const body = new FormData();
+      body.set("file", prepared, file.name || "receipt.jpg");
+      body.set("language", language === "ar-eg" ? "ar" : "en");
+      body.set("date", cairoDate());
+      const response = await fetch("/api/extract-image", {
+        method: "POST",
+        body,
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        if (payload.code === "missing_key") {
+          throw {
+            keyNeeded: true,
+            text: w(
+              "Configure a Gemini key in Account to scan receipts, or type the expense.",
+              "اضبط مفتاح Gemini في حسابك لمسح الإيصالات، أو اكتب المصروف.",
+            ),
+          };
+        }
+        if (payload.code === "image_size" || response.status === 413) {
+          throw {
+            text: w(
+              "This image is too large. Choose an image up to 5 MB.",
+              "الصورة كبيرة. اختار صورة حجمها لحد ٥ ميجابايت.",
+            ),
+          };
+        }
+        if (payload.code === "image_format" || response.status === 415) {
+          throw {
+            text: w(
+              "Choose a JPEG, PNG or WebP image.",
+              "اختار صورة بصيغة JPEG أو PNG أو WebP.",
+            ),
+          };
+        }
+        if (payload.code === "no_expense" || response.status === 422) {
+          throw {
+            text: w(
+              "No transaction was detected in that image.",
+              "ملقيناش معاملة واضحة في الصورة دي.",
+            ),
+          };
+        }
+        throw await failure(response);
+      }
+      const result = await response.json();
+      if (controller.signal.aborted || !stillHere.current) return;
+      if (result?.warning === "personal_key_auth_failed") setKeyWarning(true);
+      const fallbackCategory = allowed.includes("Not Settled")
+        ? "Not Settled"
+        : (allowed[0] ?? "");
+      const items: DraftItem[] = Array.isArray(result.Items)
+        ? result.Items
+        : [];
+      const rows: ExpenseFieldsValue[] = items.map((item) => {
+        const itemKind = normalizeEntryType(item.Kind);
+        const validCats = optionsForKind(itemKind);
+        return {
+          amount:
+            typeof item.Amount === "number" && item.Amount > 0
+              ? String(item.Amount)
+              : "",
+          description:
+            typeof item.Description === "string" ? item.Description : "",
+          category: validCats.includes(item.Category || "")
+            ? item.Category!
+            : fallbackCategory,
+          kind: itemKind,
+          notes: "",
+          walletId: defaultWalletId,
+          originalAmount: "",
+          originalCurrency: "",
+          date: item.DateNeedsReview
+            ? ""
+            : typeof item.Date === "string" &&
+                /^\d{4}-\d{2}-\d{2}$/.test(item.Date)
+              ? item.Date
+              : cairoDate(),
+        };
+      });
+      persist({
+        ...draft,
+        mode: "voice",
+        items: rows.length
+          ? rows
+          : [
+              {
+                amount: "",
+                description: "",
+                category: fallbackCategory,
+                kind: "expense",
+                notes: "",
+                walletId: defaultWalletId,
+                originalAmount: "",
+                originalCurrency: "",
+                date: cairoDate(),
+              },
+            ],
+        transcript: "",
+        operationKey: "",
+        attempted: false,
+      });
+      setStage("idle");
+    } catch (reason) {
+      handleVoiceError(reason, controller);
+    }
+  }
   function switchMode(mode: Mode) {
     if (draft.attempted || busy || stage !== "idle") return;
+    setUserToggledMode(true);
     change({ mode });
+    void saveAccountSettings(
+      { preferredAddMode: mode },
+      overview ? { ownerId: owner, currency: overview.currency } : undefined,
+    ).catch(() => {});
   }
   const wrongLedger =
     draft.attempted &&
@@ -641,18 +915,31 @@ function EntryEditor({
     (!draft.ledger ||
       draft.ledger.ownerId !== owner ||
       draft.ledger.currency !== currency);
-  async function save(e: FormEvent) {
-    e.preventDefault();
-    if (lock.current || wrongLedger || !formRef.current?.reportValidity())
-      return;
-    const rows = draft.mode === "manual" ? [draft] : draft.items;
+
+  function validateDraftRows() {
+    const rows = effectiveMode === "manual" ? [draft] : draft.items;
+    const evaluatedRows = rows.map((row) => {
+      const rawOrigAmt = row.originalAmount?.trim() ?? "";
+      const rawOrigCur = row.originalCurrency?.trim() ?? "";
+      const origAmt = rawOrigAmt ? evaluateMathExpression(rawOrigAmt) : null;
+      return {
+        ...row,
+        resolvedAmount: evaluateMathExpression(row.amount),
+        resolvedWalletId:
+          row.walletId !== undefined ? row.walletId : defaultWalletId,
+        rawOrigAmt,
+        rawOrigCur,
+        resolvedOrigAmt: origAmt,
+      };
+    });
     if (
-      !rows.length ||
-      rows.some(
+      !evaluatedRows.length ||
+      evaluatedRows.some(
         (row) =>
           !row.description.trim() ||
           !row.category ||
-          !(Number(row.amount) > 0) ||
+          row.resolvedAmount === null ||
+          !(row.resolvedAmount > 0) ||
           !/^\d{4}-\d{2}-\d{2}$/.test(row.date),
       )
     ) {
@@ -662,8 +949,105 @@ function EntryEditor({
           "اكتب المبلغ والوصف والفئة وتاريخ صحيح لكل مصروف.",
         ),
       });
+      return null;
+    }
+    if (
+      evaluatedRows.some(
+        (row) =>
+          (row.rawOrigAmt || row.rawOrigCur) &&
+          (!row.rawOrigCur || row.resolvedOrigAmt === null),
+      )
+    ) {
+      setError({
+        text: w(
+          "Enter both the original amount and original currency, or leave both empty.",
+          "ادخل المبلغ الأصلي والعملة الأصلية معاً، أو سيب الاتنين فاضيين.",
+        ),
+      });
+      return null;
+    }
+    const unavailable = evaluatedRows.find((row) => {
+      const k = normalizeEntryType(row.kind);
+      return (
+        !(k === "receipt" && row.category === "Bank income") &&
+        !allowed.includes(row.category)
+      );
+    });
+    if (!draft.attempted && unavailable) {
+      const label = categoryLabel(unavailable.category, ar);
+      setError({
+        text: w(
+          "The category “" +
+            label +
+            "” was archived. Choose an active category before saving.",
+          "الفئة «" +
+            label +
+            "» اتأرشفت. اختار فئة متاحة قبل الحفظ.",
+        ),
+      });
+      return null;
+    }
+    return evaluatedRows;
+  }
+
+  async function queueOffline() {
+    if (lock.current || busy || !formRef.current?.reportValidity()) return;
+    if (!currency) {
+      setError({
+        text: w(
+          "Wait for your account currency to load before queuing.",
+          "استنى لحد ما عملة الدفتر تتحمّل قبل الإضافة لقائمة الانتظار.",
+        ),
+      });
       return;
     }
+    const evaluatedRows = validateDraftRows();
+    if (!evaluatedRows) return;
+    const data: ExpenseDraft[] = evaluatedRows.map((row) => ({
+      amount: row.resolvedAmount!,
+      date: row.date,
+      description: row.description.trim(),
+      category: row.category,
+      kind: normalizeEntryType(row.kind),
+      notes: row.notes?.trim() ? row.notes.trim() : null,
+      walletId: row.resolvedWalletId ? row.resolvedWalletId : null,
+      originalAmount: row.resolvedOrigAmt ?? null,
+      originalCurrency: row.rawOrigCur ? row.rawOrigCur : null,
+    }));
+    lock.current = true;
+    setBusy(true);
+    setError(null);
+    setSaved(0);
+    try {
+      const key = withKey(draft).operationKey;
+      await enqueueOfflineEntries(owner, currency, data, key);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("masareef:queue-updated"));
+      }
+      if (stillHere.current) {
+        persist({ ...blankDraft(), mode: effectiveMode });
+        setQueuedNotice(true);
+        setConfirmDiscard(false);
+      }
+    } catch {
+      if (stillHere.current) {
+        setError({
+          text: w(
+            "Could not save to offline queue. Keep this draft open.",
+            "مقدرناش نحفظ في قائمة الانتظار. سيب المسودة مفتوحة.",
+          ),
+        });
+      }
+    } finally {
+      if (stillHere.current) setBusy(false);
+      lock.current = false;
+    }
+  }
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    if (lock.current || wrongLedger || !formRef.current?.reportValidity())
+      return;
     if (!currency && navigator.onLine) {
       setError({
         text: w(
@@ -682,34 +1066,55 @@ function EntryEditor({
       });
       return;
     }
-    const unavailable = rows.find((row) => !allowed.includes(row.category));
-    if (!draft.attempted && unavailable) {
-      setError({
-        text: w(
-          "The category “" +
-            unavailable.category +
-            "” was archived. Choose an active category before saving.",
-          "الفئة «" +
-            unavailable.category +
-            "» اتأرشفت. اختار فئة متاحة قبل الحفظ.",
-        ),
-      });
-      return;
-    }
+    const evaluatedRows = validateDraftRows();
+    if (!evaluatedRows) return;
     const ledger =
       draft.attempted && draft.ledger
         ? draft.ledger
         : { ownerId: owner, currency };
-    const submitting = { ...withKey(draft), attempted: true, ledger };
+    const normalizedDraft: Draft =
+      effectiveMode === "manual"
+        ? {
+            ...draft,
+            mode: effectiveMode,
+            amount: String(evaluatedRows[0].resolvedAmount!),
+            walletId: evaluatedRows[0].resolvedWalletId,
+          }
+        : {
+            ...draft,
+            mode: effectiveMode,
+            items: evaluatedRows.map((r) => ({
+              amount: String(r.resolvedAmount!),
+              description: r.description,
+              category: r.category,
+              date: r.date,
+              kind: normalizeEntryType(r.kind),
+              notes: r.notes ?? "",
+              walletId: r.resolvedWalletId,
+              originalAmount: r.rawOrigAmt,
+              originalCurrency: r.rawOrigCur,
+            })),
+          };
+    const submitting = {
+      ...withKey(normalizedDraft),
+      attempted: true,
+      ledger,
+    };
     persist(submitting);
     lock.current = true;
     setBusy(true);
     setError(null);
-    const data = rows.map((row) => ({
-      amount: Number(row.amount),
+    setQueuedNotice(false);
+    const data: ExpenseDraft[] = evaluatedRows.map((row) => ({
+      amount: row.resolvedAmount!,
       date: row.date,
       description: row.description.trim(),
       category: row.category,
+      kind: normalizeEntryType(row.kind),
+      notes: row.notes?.trim() ? row.notes.trim() : null,
+      walletId: row.resolvedWalletId ? row.resolvedWalletId : null,
+      originalAmount: row.resolvedOrigAmt ?? null,
+      originalCurrency: row.rawOrigCur ? row.rawOrigCur : null,
     }));
     try {
       await mutate((context) => {
@@ -755,6 +1160,10 @@ function EntryEditor({
       }
     } catch (err) {
       if (stillHere.current) {
+        const fallback = w(
+          "Save could not be confirmed. Retry this same entry, or check your ledger.",
+          "مقدرناش نأكد الحفظ. جرّب نفس العملية تاني أو راجع الدفتر.",
+        );
         const deterministic =
           err instanceof Error &&
           /The ledger changed|available category|Unsupported precision|Confirm your ledger currency|account or currency changed/i.test(
@@ -767,14 +1176,17 @@ function EntryEditor({
             operationKey: "",
             ledger: undefined,
           });
-          setError({ text: err.message });
-        } else {
           setError({
-            text: w(
-              "Save could not be confirmed. Retry this same entry, or check your ledger.",
-              "مقدرناش نأكد الحفظ. جرّب نفس العملية تاني أو راجع الدفتر.",
-            ),
+            text:
+              err instanceof Error && err.message === "The ledger changed"
+                ? w(
+                    "Your ledger account or currency changed. Review the entry before saving.",
+                    "حساب الدفتر أو العملة اتغيّروا. راجع العملية قبل الحفظ.",
+                  )
+                : localizeError(err, ar, fallback),
           });
+        } else {
+          setError({ text: fallback });
         }
       }
     } finally {
@@ -787,7 +1199,53 @@ function EntryEditor({
     "Your manual draft stays on this device until you save.",
     "المسودة بتفضل على الجهاز لحد ما تحفظها.",
   );
-  const voiceReady = draft.mode === "voice" && draft.items.length > 0;
+  const voiceReady = effectiveMode === "voice" && draft.items.length > 0;
+  const activeKind: EntryType = voiceReady
+    ? normalizeEntryType(draft.items[0]?.kind)
+    : normalizeEntryType(draft.kind);
+  const submitLabel = busy
+    ? w("Saving…", "بنحفظ…")
+    : draft.attempted
+      ? w("Retry save", "حاول الحفظ تاني")
+      : voiceReady && draft.items.length > 1
+        ? w("Save all expenses", "احفظ كل المصاريف")
+        : activeKind === "receipt"
+          ? w("Save income", "احفظ الدخل")
+          : activeKind === "refund"
+            ? w("Save refund", "احفظ الاسترداد")
+            : w("Save expense", "احفظ المصروف");
+
+  const renderKindSelector = (
+    current: EntryType,
+    onSelect: (next: EntryType) => void,
+    disabled = false,
+  ) => (
+    <div
+      className="pill-row"
+      role="group"
+      aria-label={w("Entry type", "نوع المعاملة")}
+    >
+      {(
+        [
+          ["expense", w("Expense", "مصروف")],
+          ["receipt", w("Income", "دخل")],
+          ["refund", w("Refund", "استرداد")],
+        ] as const
+      ).map(([value, label]) => (
+        <button
+          key={value}
+          type="button"
+          className="pill-btn"
+          disabled={disabled}
+          aria-pressed={current === value}
+          onClick={() => onSelect(value)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <main className="page page-narrow">
       <PageHeading title={w("Add an expense", "سجّل مصروف")} />
@@ -842,7 +1300,7 @@ function EntryEditor({
           <button
             type="button"
             disabled={frozen || stage !== "idle"}
-            aria-pressed={draft.mode === "voice"}
+            aria-pressed={effectiveMode === "voice"}
             onClick={() => switchMode("voice")}
           >
             <Icon name="mic" size={17} />
@@ -851,7 +1309,7 @@ function EntryEditor({
           <button
             type="button"
             disabled={frozen || stage !== "idle"}
-            aria-pressed={draft.mode === "manual"}
+            aria-pressed={effectiveMode === "manual"}
             onClick={() => switchMode("manual")}
           >
             <Icon name="type" size={17} />
@@ -867,6 +1325,17 @@ function EntryEditor({
               "Offline. You can keep writing and save after reconnecting.",
               "أنت من غير إنترنت. كمل كتابة واحفظ بعد ما الاتصال يرجع.",
             )}
+          </p>
+        )}
+        {keyWarning && (
+          <p className="notice" role="status">
+            {w(
+              "Your personal API key failed authorization, so the shared server fallback was used.",
+              "مفتاحك الشخصي فشل في التحقق، فتم استخدام المفتاح الاحتياطي مؤقتاً.",
+            )}{" "}
+            <Link className="text-link" href="/settings#voice">
+              {w("Check keys", "راجع المفاتيح")}
+            </Link>
           </p>
         )}
         {storageFailed && (
@@ -885,6 +1354,14 @@ function EntryEditor({
             </Link>
           </p>
         )}
+        {queuedNotice && (
+          <p className="notice" role="status">
+            {w(
+              "Queued offline on this device. It will sync automatically when online.",
+              "اتحفظت في قائمة الانتظار على جهازك وهتتزامن تلقائياً أول ما النت يرجع.",
+            )}
+          </p>
+        )}
         {error && (
           <p className="error-message" role="alert">
             {error.text}{" "}
@@ -895,7 +1372,72 @@ function EntryEditor({
             )}
           </p>
         )}
-        {draft.mode === "voice" && !voiceReady && (
+        {online && !voiceReady && !draft.attempted && (
+          <section className="ledger-sheet stack">
+            <div className="row" style={{ alignItems: "end" }}>
+              <label className="field" style={{ flex: "1 1 16rem" }}>
+                {w("Quick AI entry", "إدخال سريع بالذكاء الاصطناعي")}
+                <input
+                  type="text"
+                  dir="auto"
+                  maxLength={500}
+                  disabled={!online || !currency || stage !== "idle" || busy}
+                  placeholder={w(
+                    "e.g. 50 lunch and 20 metro",
+                    "مثلاً ٥٠ غدا و٢٠ مواصلات",
+                  )}
+                  value={quickText}
+                  onChange={(e) => setQuickText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void extractQuickText();
+                    }
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                className="btn btn-subtle"
+                disabled={
+                  !online ||
+                  !currency ||
+                  stage !== "idle" ||
+                  busy ||
+                  !quickText.trim()
+                }
+                onClick={() => void extractQuickText()}
+              >
+                {stage === "extracting"
+                  ? w("Extracting…", "بنستخرج…")
+                  : w("Extract", "استخراج")}
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="sr-only"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (file) void scanImage(file);
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-subtle"
+                disabled={!online || !currency || stage !== "idle" || busy}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Icon name="receipt" size={17} />
+                {stage === "extracting"
+                  ? w("Scanning…", "بنسحب البيانات…")
+                  : w("Scan receipt / InstaPay", "مسح إيصال / إنستاباي")}
+              </button>
+            </div>
+          </section>
+        )}
+        {effectiveMode === "voice" && !voiceReady && (
           <section className="ledger-sheet">
             <h2 className="balance-caption">{w("Voice note", "تسجيل صوتي")}</h2>
             <div className="record-area">
@@ -1013,7 +1555,7 @@ function EntryEditor({
             </div>
           </section>
         )}
-        {(draft.mode === "manual" || voiceReady) && (
+        {(effectiveMode === "manual" || voiceReady) && (
           <form
             ref={formRef}
             className="ledger-sheet stack"
@@ -1027,49 +1569,158 @@ function EntryEditor({
             </h2>
             <fieldset disabled={frozen} className="stack">
               {voiceReady ? (
-                draft.items.map((item, i) => (
-                  <fieldset key={i} className="draft-item">
-                    <legend>
-                      {w("Expense", "مصروف")}{" "}
-                      {new Intl.NumberFormat(ar ? "ar-EG" : "en").format(i + 1)}
-                    </legend>
-                    <ExpenseFields
-                      value={item}
-                      currency={currency}
-                      options={allowed}
-                      onChange={(value) =>
-                        change({
-                          items: draft.items.map((row, index) =>
-                            index === i ? value : row,
-                          ),
-                        })
-                      }
-                    />
-                    {!item.date && (
-                      <p className="muted">
-                        {w("Confirm the date for this expense.", "أكّد تاريخ المصروف ده.")}
-                      </p>
-                    )}
+                <>
+                  <div className="stack">
+                    <label className="field">
+                      {w("Transcript", "نص التسجيل")}
+                      <textarea
+                        rows={2}
+                        dir="auto"
+                        value={draft.transcript}
+                        onChange={(e) => change({ transcript: e.target.value })}
+                      />
+                    </label>
+                    <div className="row">
+                      <button
+                        type="button"
+                        className="btn btn-subtle"
+                        disabled={!online || !currency || stage !== "idle"}
+                        onClick={retryText}
+                      >
+                        {w("Re-extract", "إعادة استخراج")}
+                      </button>
+                    </div>
+                  </div>
+                  {draft.items.map((item, i) => {
+                    const itemKind = normalizeEntryType(item.kind);
+                    return (
+                      <fieldset key={i} className="draft-item stack">
+                        <legend>
+                          {w("Expense", "مصروف")}{" "}
+                          {new Intl.NumberFormat(ar ? "ar-EG" : "en").format(
+                            i + 1,
+                          )}
+                        </legend>
+                        {renderKindSelector(
+                          itemKind,
+                          (nextKind) =>
+                            change({
+                              items: draft.items.map((row, index) => {
+                                if (index !== i) return row;
+                                const nextCat =
+                                  nextKind !== "receipt" &&
+                                  row.category === "Bank income" &&
+                                  !allowed.includes("Bank income")
+                                    ? ""
+                                    : row.category;
+                                return {
+                                  ...row,
+                                  kind: nextKind,
+                                  category: nextCat,
+                                };
+                              }),
+                            }),
+                          frozen,
+                        )}
+                        <ExpenseFields
+                          value={{
+                            ...item,
+                            walletId:
+                              item.walletId !== undefined
+                                ? item.walletId
+                                : defaultWalletId,
+                          }}
+                          currency={currency}
+                          options={optionsForKind(itemKind)}
+                          merchants={merchants}
+                          wallets={activeWallets}
+                          onChange={(value) =>
+                            change({
+                              items: draft.items.map((row, index) =>
+                                index === i ? value : row,
+                              ),
+                            })
+                          }
+                        />
+                        {!item.date && (
+                          <p className="muted">
+                            {w(
+                              "Confirm the date for this expense.",
+                              "أكّد تاريخ المصروف ده.",
+                            )}
+                          </p>
+                        )}
+                        <button
+                          type="button"
+                          className="text-link"
+                          onClick={() =>
+                            change({
+                              items: draft.items.filter(
+                                (_, index) => i !== index,
+                              ),
+                            })
+                          }
+                        >
+                          {w("Remove this item", "حذف البند ده")}
+                        </button>
+                      </fieldset>
+                    );
+                  })}
+                  <div className="row">
                     <button
                       type="button"
-                      className="text-link"
+                      className="btn btn-subtle"
                       onClick={() =>
                         change({
-                          items: draft.items.filter((_, index) => i !== index),
+                          items: [
+                            ...draft.items,
+                            {
+                              amount: "",
+                              description: "",
+                              category: allowed[0] ?? "",
+                              date: cairoDate(),
+                              kind: "expense",
+                              notes: "",
+                            },
+                          ],
                         })
                       }
                     >
-                      {w("Remove this item", "حذف البند ده")}
+                      <Icon name="plus" size={16} />
+                      {w("+ Add item", "+ إضافة بند")}
                     </button>
-                  </fieldset>
-                ))
+                  </div>
+                </>
               ) : (
-                <ExpenseFields
-                  value={draft}
-                  currency={currency}
-                  options={allowed}
-                  onChange={change}
-                />
+                <>
+                  {renderKindSelector(
+                    normalizeEntryType(draft.kind),
+                    (nextKind) => {
+                      const nextCat =
+                        nextKind !== "receipt" &&
+                        draft.category === "Bank income" &&
+                        !allowed.includes("Bank income")
+                          ? ""
+                          : draft.category;
+                      change({ kind: nextKind, category: nextCat });
+                    },
+                    frozen,
+                  )}
+                  <ExpenseFields
+                    value={{
+                      ...draft,
+                      walletId:
+                        draft.walletId !== undefined
+                          ? draft.walletId
+                          : defaultWalletId,
+                    }}
+                    currency={currency}
+                    options={optionsForKind(normalizeEntryType(draft.kind))}
+                    merchants={merchants}
+                    wallets={activeWallets}
+                    onChange={change}
+                  />
+                </>
               )}
             </fieldset>
             {draft.attempted && !busy && (
@@ -1089,20 +1740,27 @@ function EntryEditor({
               </p>
             )}
             <div className="draft-bar">
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={busy || !online || !currency || wrongLedger}
-              >
-                <Icon name="check" size={17} />
-                {busy
-                  ? w("Saving…", "بنحفظ…")
-                  : draft.attempted
-                    ? w("Retry save", "حاول الحفظ تاني")
-                    : voiceReady && draft.items.length > 1
-                      ? w("Save all expenses", "احفظ كل المصاريف")
-                      : w("Save expense", "احفظ المصروف")}
-              </button>
+              <div className="row">
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={busy || !online || !currency || wrongLedger}
+                >
+                  <Icon name="check" size={17} />
+                  {submitLabel}
+                </button>
+                {!online && (
+                  <button
+                    type="button"
+                    className="btn btn-subtle"
+                    disabled={busy || !currency}
+                    onClick={() => void queueOffline()}
+                  >
+                    <Icon name="clock" size={17} />
+                    {w("Queue offline", "حفظ في الانتظار")}
+                  </button>
+                )}
+              </div>
               {meaningful(draft) && (
                 <button
                   type="button"
@@ -1134,7 +1792,7 @@ function EntryEditor({
                     className="btn btn-danger"
                     type="button"
                     onClick={() => {
-                      persist({ ...blankDraft(), mode: draft.mode });
+                      persist({ ...blankDraft(), mode: effectiveMode });
                       setConfirmDiscard(false);
                       setError(null);
                     }}
@@ -1146,7 +1804,7 @@ function EntryEditor({
             )}
           </form>
         )}
-        {draft.mode === "manual" && !storageFailed && (
+        {effectiveMode === "manual" && !storageFailed && (
           <small className="muted">{note}</small>
         )}
       </div>

@@ -1,7 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+
+const subscribe = () => () => {};
+const getArabicSnapshot = () =>
+  !document.cookie.split("; ").includes("masareef-language=en");
+const getServerArabicSnapshot = () => true;
 
 export default function GlobalError({
   error,
@@ -10,12 +15,18 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const ar = useSyncExternalStore(
+    subscribe,
+    getArabicSnapshot,
+    getServerArabicSnapshot,
+  );
+
   useEffect(() => {
     console.error("[global-error]", error.digest || error.name);
   }, [error]);
 
   return (
-    <html lang="en">
+    <html lang={ar ? "ar-EG" : "en"} dir={ar ? "rtl" : "ltr"}>
       <body
         style={{
           margin: 0,
@@ -40,10 +51,12 @@ export default function GlobalError({
           }}
         >
           <h1 style={{ margin: "0 0 8px", fontSize: "1.35rem" }}>
-            Masareef could not open | تعذّر فتح مصاريف
+            {ar ? "تعذّر فتح مصاريف" : "Masareef could not open"}
           </h1>
           <p style={{ margin: "0 0 18px", color: "#58616a", lineHeight: 1.55 }}>
-            Something unexpected happened. Reload the page or return to Today.
+            {ar
+              ? "حصل خطأ غير متوقع. حمّل الصفحة تاني أو ارجع لصفحة النهارده."
+              : "Something unexpected happened. Reload the page or return to Today."}
           </p>
           <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
             <button
@@ -59,7 +72,7 @@ export default function GlobalError({
                 cursor: "pointer",
               }}
             >
-              Try again
+              {ar ? "جرّب تاني" : "Try again"}
             </button>
             <Link
               href="/"
@@ -73,7 +86,7 @@ export default function GlobalError({
                 fontWeight: 600,
               }}
             >
-              Back to Today
+              {ar ? "ارجع لليوم" : "Back to Today"}
             </Link>
           </div>
         </main>

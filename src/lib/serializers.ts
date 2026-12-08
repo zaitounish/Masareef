@@ -7,6 +7,9 @@ import type {
   RecurringExpense as DbRec,
   Gameya as DbGameya,
   MonthlySettings as DbSettings,
+  Wallet as DbWallet,
+  Debt as DbDebt,
+  ReminderPreference as DbReminderPreference,
 } from "@/generated/prisma/client";
 import type {
   Transaction,
@@ -17,6 +20,12 @@ import type {
   RecurringExpense,
   Gameya,
   MonthlySettings,
+  WalletRecord,
+  DebtRecord,
+  ReminderPreferenceRecord,
+  WalletType,
+  DebtDirection,
+  DebtStatus,
 } from "./types";
 import { cairoDate, dateColumn } from "./finance";
 
@@ -28,11 +37,17 @@ export function serializeTransaction(t: DbTx): Transaction {
     description: t.description,
     amount: Number(t.amount),
     category: t.category,
+    notes: t.notes ?? null,
     kind: t.kind as Transaction["kind"],
     sourceType: t.sourceType,
     sourceId: t.sourceId,
     dueDate: t.dueDate ? dateColumn(t.dueDate) : null,
     fundingCycleId: t.fundingCycleId,
+    walletId: t.walletId ?? null,
+    toWalletId: t.toWalletId ?? null,
+    originalAmount:
+      t.originalAmount !== null ? Number(t.originalAmount) : null,
+    originalCurrency: t.originalCurrency ?? null,
   };
 }
 export function serializeGoal(g: Goal): SavingsGoal {
@@ -72,8 +87,11 @@ export function serializeCategory(c: Category): CategoryRecord {
     id: c.id,
     name: c.name,
     color: c.color,
+    order: c.order,
     isDefault: c.isDefault,
     archived: c.archived,
+    monthlyLimit: c.monthlyLimit !== null ? Number(c.monthlyLimit) : null,
+    icon: c.icon ?? null,
   };
 }
 export function serializeInstallment(i: DbInst): Installment {
@@ -124,8 +142,48 @@ export function serializeGameya(g: DbGameya): Gameya {
     payoutMonth: g.payoutMonth,
     payoutAmount: Number(g.payoutAmount),
     isReceived: g.isReceived,
+    isActive: g.isActive,
     startDate: cairoDate(g.startDate),
     lastPaidDate: g.lastPaidDate?.toISOString(),
     archived: g.archived,
+  };
+}
+export function serializeWallet(w: DbWallet): WalletRecord {
+  return {
+    id: w.id,
+    name: w.name,
+    type: w.type as WalletType,
+    balance: Number(w.balance),
+    creditLimit: w.creditLimit !== null ? Number(w.creditLimit) : null,
+    statementBalance:
+      w.statementBalance !== null ? Number(w.statementBalance) : null,
+    dueDay: w.dueDay ?? null,
+    isDefault: w.isDefault,
+    archived: w.archived,
+  };
+}
+export function serializeDebt(d: DbDebt): DebtRecord {
+  return {
+    id: d.id,
+    personName: d.personName,
+    direction: d.direction as DebtDirection,
+    originalAmount: Number(d.originalAmount),
+    settledAmount: Number(d.settledAmount),
+    dueDate: d.dueDate ? dateColumn(d.dueDate) : null,
+    notes: d.notes ?? null,
+    status: d.status as DebtStatus,
+    archived: d.archived,
+    createdAt: d.createdAt.toISOString(),
+  };
+}
+export function serializeReminderPreference(
+  p: DbReminderPreference,
+): ReminderPreferenceRecord {
+  return {
+    inAppEnabled: p.inAppEnabled,
+    pushEnabled: p.pushEnabled,
+    emailDigestEnabled: p.emailDigestEnabled,
+    daysBefore: p.daysBefore,
+    dailyBudgetAlert: p.dailyBudgetAlert,
   };
 }

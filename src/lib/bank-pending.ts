@@ -4,8 +4,19 @@ import { z } from "zod";
 import { prisma } from "./prisma";
 import { ownerId } from "./finance-db";
 import { receiveBankMessage } from "./bank-import";
-import { decideBankAlert, readBankQueue } from "./bank-db";
-import type { BankQueueQuery, BankReview } from "./bank-types";
+import {
+  bulkDecideBankAlerts,
+  decideBankAlert,
+  readBankQueue,
+  readReviewedBankAlerts,
+  reopenDeniedBankAlert,
+} from "./bank-db";
+import type {
+  BankBulkAction,
+  BankBulkOptions,
+  BankQueueQuery,
+  BankReview,
+} from "./bank-types";
 import type { LedgerContext } from "./types";
 
 const manual = z
@@ -60,4 +71,37 @@ export async function denyBankMessage(
 ) {
   const owner = await ownerId(expected.ownerId);
   return decideBankAlert(owner, id, null, operationKey, expected);
+}
+
+export async function listReviewedBankMessages(
+  query: BankQueueQuery,
+  expectedOwner: string,
+) {
+  return readReviewedBankAlerts(await ownerId(expectedOwner), query);
+}
+
+export async function restoreDeniedBankMessage(
+  id: string,
+  expected: LedgerContext,
+) {
+  const owner = await ownerId(expected.ownerId);
+  return reopenDeniedBankAlert(owner, id, expected);
+}
+
+export async function bulkDecideBankMessages(
+  ids: string[],
+  action: BankBulkAction,
+  options: BankBulkOptions,
+  operationKey: string,
+  expected: LedgerContext,
+) {
+  const owner = await ownerId(expected.ownerId);
+  return bulkDecideBankAlerts(
+    owner,
+    ids,
+    action,
+    options,
+    operationKey,
+    expected,
+  );
 }

@@ -21,12 +21,12 @@ export default function AppError({
     <main className="page page-narrow">
       <div className="ledger-sheet stack">
         <h1>{isRTL ? "حصلت مشكلة غير متوقعة" : "Something went wrong"}</h1>
-        <p className="quiet">
+        <p className="muted">
           {isRTL
             ? "مقدرناش نفتح الصفحة دي دلوقتي. جرّب تاني أو ارجع لليوم."
             : "This page could not be loaded right now. Try again or go back to Today."}
         </p>
-        <div className="row-actions">
+        <div className="row">
           <button className="btn btn-primary" type="button" onClick={reset}>
             {isRTL ? "جرّب تاني" : "Try again"}
           </button>

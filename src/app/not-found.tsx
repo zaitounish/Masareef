@@ -8,12 +8,12 @@ export default async function NotFound() {
     <main className="page page-narrow">
       <div className="ledger-sheet stack">
         <h1>{ar ? "الصفحة مش موجودة" : "Page not found"}</h1>
-        <p className="quiet">
+        <p className="muted">
           {ar
             ? "الرابط ده مش متاح في مصاريف. ارجع لصفحة اليوم أو التاريخ."
             : "That address is not in Masareef. Head back to Today or History."}
         </p>
-        <div className="row-actions">
+        <div className="row">
           <Link className="btn btn-primary" href="/">
             {ar ? "ارجع لليوم" : "Back to Today"}
           </Link>

@@ -40,10 +40,17 @@ model User {
   theme             String             @default("light")
   avatarData        Bytes?
   avatarMime        String?
-  operations        LedgerOperation[]
-  bankAlerts        BankAlert[]
-  bankDeviceTokens  BankDeviceToken[]
+  preferredAddMode   String             @default("voice")
+  discreetMode       Boolean            @default(false)
+  operations         LedgerOperation[]
+  bankAlerts         BankAlert[]
+  bankDeviceTokens   BankDeviceToken[]
   bankMessageFormats BankMessageFormat[]
+  merchantRules      MerchantRule[]
+  wallets            Wallet[]
+  debts              Debt[]
+  pushSubscriptions  PushSubscription[]
+  reminderPreference ReminderPreference?
 }
 
 model Account {
@@ -92,17 +99,24 @@ model Transaction {
   legacyAmount Float    @default(0) @map("amount")
   description  String
   category     String
+  notes        String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
   user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  postedOn       DateTime  @default(dbgenerated()) @db.Date
-  kind           String    @default("expense")
-  sourceType     String?
-  sourceId       String?
-  dueDate        DateTime? @db.Date
-  fundingCycleId String?
-  bankAlert      BankAlert?
+  postedOn         DateTime  @default(dbgenerated()) @db.Date
+  kind             String    @default("expense")
+  sourceType       String?
+  sourceId         String?
+  dueDate          DateTime? @db.Date
+  fundingCycleId   String?
+  walletId         String?
+  toWalletId       String?
+  originalAmount   Decimal?  @db.Decimal(14, 2)
+  originalCurrency String?
+  wallet           Wallet?   @relation("TxWallet", fields: [walletId], references: [id], onDelete: SetNull)
+  toWallet         Wallet?   @relation("TxToWallet", fields: [toWalletId], references: [id], onDelete: SetNull)
+  bankAlert        BankAlert?
 
   @@unique([userId, sourceType, sourceId, dueDate, kind])
   @@index([userId, date])
@@ -110,17 +124,20 @@ model Transaction {
   @@index([userId, postedOn, createdAt, id])
   @@index([userId, kind, dueDate])
   @@index([userId, kind, fundingCycleId])
+  @@index([userId, walletId])
 }
 
 model Category {
   id        String   @id @default(cuid())
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name      String
-  color     String   @default("#908fa0")
-  order     Int      @default(0)
-  isDefault Boolean  @default(false)
-  createdAt DateTime @default(now())
+  name         String
+  color        String   @default("#908fa0")
+  order        Int      @default(0)
+  isDefault    Boolean  @default(false)
+  monthlyLimit Decimal? @db.Decimal(14, 2)
+  icon         String?
+  createdAt    DateTime @default(now())
   updatedAt DateTime @updatedAt
   archived  Boolean  @default(false)
 
@@ -256,6 +273,7 @@ model Gameya {
   payoutAmount       Decimal   @map("payoutAmountExact") @db.Decimal(14, 2)
   legacyPayoutAmount Float     @default(0) @map("payoutAmount")
   isReceived         Boolean   @default(false)
+  isActive           Boolean   @default(true)
   startDate          DateTime  @default(now())
   lastPaidDate       DateTime?
   createdAt          DateTime  @default(now())
@@ -340,10 +358,92 @@ model BankMessageFormat {
   pattern          String
   direction        String
   currency         String?
+  defaultCategory  String?
   dateOrder        String   @default("auto")
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
   user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, senderNormalized, nameKey])
+}
+
+model MerchantRule {
+  id          String   @id @default(cuid())
+  userId      String
+  merchantKey String
+  category    String
+  hitCount    Int      @default(1)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, merchantKey])
+  @@index([userId])
+}
+
+model Wallet {
+  id               String        @id @default(cuid())
+  userId           String
+  name             String
+  type             String        @default("cash")
+  balance          Decimal       @default(0) @db.Decimal(14, 2)
+  creditLimit      Decimal?      @db.Decimal(14, 2)
+  statementBalance Decimal?      @db.Decimal(14, 2)
+  dueDay           Int?
+  isDefault        Boolean       @default(false)
+  archived         Boolean       @default(false)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions     Transaction[] @relation("TxWallet")
+  transfersIn      Transaction[] @relation("TxToWallet")
+
+  @@unique([userId, name])
+  @@index([userId])
+}
+
+model Debt {
+  id             String    @id @default(cuid())
+  userId         String
+  personName     String
+  direction      String
+  originalAmount Decimal   @db.Decimal(14, 2)
+  settledAmount  Decimal   @default(0) @db.Decimal(14, 2)
+  dueDate        DateTime? @db.Date
+  notes          String?
+  status         String    @default("open")
+  archived       Boolean   @default(false)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model ReminderPreference {
+  id                 String    @id @default(cuid())
+  userId             String    @unique
+  inAppEnabled       Boolean   @default(true)
+  pushEnabled        Boolean   @default(false)
+  emailDigestEnabled Boolean   @default(false)
+  daysBefore         Int       @default(3)
+  dailyBudgetAlert   Boolean   @default(true)
+  lastDigestSentOn   DateTime? @db.Date
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  user               User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

@@ -61,7 +61,10 @@
     element("status").textContent = message ? words[message] : "";
   }
   try {
-    owner = sessionStorage.getItem("masareef:tab-owner") || "";
+    owner =
+      sessionStorage.getItem("masareef:tab-owner") ||
+      localStorage.getItem("masareef:last-owner") ||
+      "";
     if (owner) {
       storageKey = tabDraftKey();
       original = localStorage.getItem(storageKey);
@@ -82,7 +85,10 @@
   element("draft").addEventListener("submit", (event) => {
     event.preventDefault();
     try {
-      if (!owner || sessionStorage.getItem("masareef:tab-owner") !== owner) throw new Error("Account changed");
+      const currentOwner =
+        sessionStorage.getItem("masareef:tab-owner") ||
+        localStorage.getItem("masareef:last-owner");
+      if (!owner || currentOwner !== owner) throw new Error("Account changed");
       const latest = localStorage.getItem(storageKey);
       message = protectedMessage(JSON.parse(latest ?? "{}"));
       if (message) element("draft").hidden = true;

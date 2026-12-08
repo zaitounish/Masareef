@@ -201,17 +201,31 @@ export function agendaForPeriod(
         day = addDays(day, 7)
       )
         visit(day);
-    } else
-      monthly(
-        r.startDate,
-        r.dueDay,
-        Infinity,
-        visit,
-        r.billingCycle === "yearly" ? 12 : 1,
+    } else if (r.billingCycle === "biweekly") {
+      const begin = Math.max(
+        0,
+        Math.ceil(dayDifference(r.startDate, from) / 14),
       );
+      for (
+        let day = addDays(r.startDate, begin * 14);
+        day <= to;
+        day = addDays(day, 14)
+      )
+        visit(day);
+    } else {
+      const interval =
+        r.billingCycle === "yearly"
+          ? 12
+          : r.billingCycle === "semiannual"
+            ? 6
+            : r.billingCycle === "quarterly"
+              ? 3
+              : 1;
+      monthly(r.startDate, r.dueDay, Infinity, visit, interval);
+    }
   }
   for (const g of plans.gameyas) {
-    if (g.archived) continue;
+    if (g.archived || g.isActive === false) continue;
     monthly(
       g.startDate,
       Number(g.startDate.slice(8)),
@@ -242,17 +256,46 @@ export function periodStatistics(
   asOf: string,
   bounds: { start: string; end: string | null },
   funded: Transaction[] = entries,
+  horizonEnd?: string | null,
 ) {
   const { start, end } = bounds;
+  const effectiveEnd = end ?? horizonEnd ?? null;
+  const sumCents = <T,>(items: T[], select: (item: T) => number) =>
+    items.reduce((sum, item) => sum + cents(select(item)), 0);
   const spending = entries.filter(isCashOut);
-  const spent = sumMoney(
-    spending.filter((e) => e.category !== "Sadqa"),
+  const refunds = entries.filter((e) => e.kind === "refund");
+  const refundsNonSadqaCents = sumCents(
+    refunds.filter((e) => e.category !== "Sadqa"),
     (e) => e.amount,
   );
-  const sadqaSpent = sumMoney(
-    spending.filter((e) => e.category === "Sadqa"),
+  const refundsSadqaCents = sumCents(
+    refunds.filter((e) => e.category === "Sadqa"),
     (e) => e.amount,
   );
+  const spent =
+    (sumCents(
+      spending.filter((e) => e.category !== "Sadqa"),
+      (e) => e.amount,
+    ) -
+      refundsNonSadqaCents) /
+    100;
+  const sadqaSpent =
+    (sumCents(
+      spending.filter((e) => e.category === "Sadqa"),
+      (e) => e.amount,
+    ) -
+      refundsSadqaCents) /
+    100;
+  const spentToday =
+    (sumCents(
+      spending.filter((e) => e.category !== "Sadqa" && e.date === asOf),
+      (e) => e.amount,
+    ) -
+      sumCents(
+        refunds.filter((e) => e.category !== "Sadqa" && e.date === asOf),
+        (e) => e.amount,
+      )) /
+    100;
   const reserved = sumMoney(
     occurrences.filter((o) => !o.paid && o.category !== "Sadqa"),
     (o) => o.amount,
@@ -268,11 +311,32 @@ export function periodStatistics(
   const available =
     (cents(remaining) - cents(reserved) - cents(savingsTransfers)) / 100;
   const daysLeft =
-    end && asOf >= start && asOf <= end ? dayDifference(asOf, end) + 1 : null;
+    effectiveEnd && asOf >= start && asOf <= effectiveEnd
+      ? dayDifference(asOf, effectiveEnd) + 1
+      : null;
   const safeDaily =
     cycle && daysLeft
       ? Math.floor(Math.max(0, cents(available)) / daysLeft) / 100
       : null;
+  let paceDelta: number | null = null;
+  if (
+    cycle &&
+    effectiveEnd &&
+    asOf >= start &&
+    asOf <= effectiveEnd &&
+    budget > 0
+  ) {
+    const duration = dayDifference(start, effectiveEnd) + 1;
+    const idealAtAsOfCents = Math.round(
+      cents(budget) * (dayDifference(asOf, effectiveEnd) / duration),
+    );
+    paceDelta = (cents(available) - idealAtAsOfCents) / 100;
+  }
+  const cashOut =
+    (sumCents(spending, (e) => e.amount) -
+      refundsNonSadqaCents -
+      refundsSadqaCents) /
+    100;
   const totals: PeriodTotals = {
     income: cycle?.income ?? 0,
     budget,
@@ -283,11 +347,13 @@ export function periodStatistics(
     reserved,
     savingsTransfers,
     available,
-    cashOut: sumMoney(spending, (e) => e.amount),
+    cashOut,
     receipts: sumMoney(
       entries.filter((e) => e.kind === "receipt"),
       (e) => e.amount,
     ),
+    spentToday,
+    paceDelta,
     safeDaily,
     daysLeft,
   };
@@ -301,23 +367,41 @@ export function periodStatistics(
     if (tx.category !== "Sadqa")
       daily.set(tx.date, (daily.get(tx.date) ?? 0) + cents(tx.amount));
   }
-  const breakdown = Array.from(categories, ([category, value]) => ({
-    category,
-    total: value / 100,
-    percent: totals.cashOut ? value / totals.cashOut : 0,
-  })).sort((a, b) => b.total - a.total);
+  for (const tx of refunds) {
+    categories.set(
+      tx.category,
+      (categories.get(tx.category) ?? 0) - cents(tx.amount),
+    );
+    if (tx.category !== "Sadqa")
+      daily.set(tx.date, (daily.get(tx.date) ?? 0) - cents(tx.amount));
+  }
+  const positiveCategories = Array.from(categories).filter(
+    ([, value]) => value > 0,
+  );
+  const positiveSumCents = positiveCategories.reduce(
+    (sum, [, value]) => sum + value,
+    0,
+  );
+  const breakdown = positiveCategories
+    .map(([category, value]) => ({
+      category,
+      total: value / 100,
+      percent: positiveSumCents ? value / positiveSumCents : 0,
+    }))
+    .sort((a, b) => b.total - a.total);
   const pacing: { day: string; remaining: number | null; ideal: number }[] = [];
-  if (cycle && end) {
-    const duration = dayDifference(start, end) + 1;
+  if (cycle && effectiveEnd) {
+    const duration = dayDifference(start, effectiveEnd) + 1;
     let cumulative = 0;
-    for (let day = start; day <= end; day = addDays(day, 1)) {
+    for (let day = start; day <= effectiveEnd; day = addDays(day, 1)) {
       cumulative += daily.get(day) ?? 0;
       pacing.push({
         day,
         remaining: day <= asOf ? (cents(budget) - cumulative) / 100 : null,
         ideal:
-          Math.round(cents(budget) * (dayDifference(day, end) / duration)) /
-          100,
+          Math.round(
+            cents(budget) * (dayDifference(day, effectiveEnd) / duration),
+          ) / 100,
       });
     }
   }
@@ -376,6 +460,7 @@ export function calendarReport(
   }
   let sadqa = 0;
   for (const e of entries) {
+    if (e.kind === "wallet_transfer") continue;
     const r = mk(e.date.slice(0, 7));
     r.transactionCount += e.count ?? 1;
     if (e.sourceType === "gameya") {
@@ -396,6 +481,17 @@ export function calendarReport(
       r.transfers = add(r.transfers, e.amount);
       continue;
     }
+    if (e.kind === "refund") {
+      r.cashOut = add(r.cashOut, -e.amount);
+      r.totalSpent = r.cashOut;
+      r.categoryBreakdown[e.category] = add(
+        r.categoryBreakdown[e.category] ?? 0,
+        -e.amount,
+      );
+      allCats.set(e.category, add(allCats.get(e.category) ?? 0, -e.amount));
+      if (e.category === "Sadqa") sadqa = add(sadqa, -e.amount);
+      continue;
+    }
     r.cashOut = add(r.cashOut, e.amount);
     r.totalSpent = r.cashOut;
     r.categoryBreakdown[e.category] = add(
@@ -414,13 +510,12 @@ export function calendarReport(
     const cashIn = add(r.income, r.receipts);
     r.netBalance = add(cashIn, -r.cashOut);
     r.savingsRate = cashIn ? Math.round((100 * r.netBalance) / cashIn) : 0;
-    const top = Object.entries(r.categoryBreakdown).sort(
-      (a, b) => b[1] - a[1],
-    )[0];
-    r.topCategory = top ? { name: top[0], amount: top[1] } : null;
-    r.categoryBreakdown = Object.fromEntries(
-      Object.entries(r.categoryBreakdown),
+    const cleanedCategories = Object.entries(r.categoryBreakdown).filter(
+      ([, amount]) => amount > 0,
     );
+    const top = [...cleanedCategories].sort((a, b) => b[1] - a[1])[0];
+    r.topCategory = top ? { name: top[0], amount: top[1] } : null;
+    r.categoryBreakdown = Object.fromEntries(cleanedCategories);
   }
   const currentMonth = today.slice(0, 7);
   const elapsedRows = rows.filter((r) => r.month <= currentMonth);
@@ -431,7 +526,9 @@ export function calendarReport(
     allTimeGameyaReceived = sumMoney(rows, (r) => r.gameyaReceived ?? 0);
   return {
     months: rows,
-    allCategories: Object.fromEntries(allCats),
+    allCategories: Object.fromEntries(
+      [...allCats.entries()].filter(([, amount]) => amount > 0),
+    ),
     lifetime: {
       allTimeIncome,
       allTimeSpent,

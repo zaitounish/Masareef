@@ -1,14 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { getFinanceOverview } from "@/lib/actions";
-import { cairoDate } from "@/lib/finance";
+import { getFinanceOverview, payOccurrence, repeatLastCycle } from "@/lib/actions";
+import { addDays, cairoDate, cents } from "@/lib/finance";
 import { useTranslation } from "@/lib/i18n/context";
+import { localizeError } from "@/lib/i18n/error-messages";
 import { useStore } from "@/lib/store";
-import type { FinanceOverview } from "@/lib/types";
+import type { FinanceOverview, Occurrence, Transaction } from "@/lib/types";
+import { EditTransactionModal } from "@/components/EditTransactionModal";
+import { LedgerForm } from "@/components/LedgerForm";
 import {
   categoryLabel,
+  Dialog,
   displayDate,
   Icon,
   Money,
@@ -159,7 +163,18 @@ function Pacing({
 
 export default function Home() {
   const { isRTL: ar } = useTranslation();
-  const { overview, error, refresh, userId, revision } = useStore();
+  const {
+    overview,
+    error,
+    refresh,
+    mutate,
+    userId,
+    revision,
+    isOfflineSnapshot,
+    queuedCount,
+    syncingQueue,
+    syncNow,
+  } = useStore();
   const [selected, setSelected] = useState("");
   const [archive, setArchive] = useState<{
     id: string;
@@ -167,6 +182,11 @@ export default function Home() {
     data: FinanceOverview | null;
   } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [editing, setEditing] = useState<Transaction | null>(null);
+  const [paying, setPaying] = useState<Occurrence | null>(null);
+  const [repeating, setRepeating] = useState(false);
+  const [repeatError, setRepeatError] = useState("");
+  const repeatKey = useRef("");
   const w = (en: string, arabic: string) => (ar ? arabic : en);
   useEffect(() => {
     if (!selected || !userId) return;
@@ -201,8 +221,63 @@ export default function Home() {
   const ledgerLink = cycle
     ? "/history?cycleId=" + encodeURIComponent(cycle.id)
     : "/history";
+  const today = cairoDate();
   const available = numbers?.available ?? 0;
-  const due = current?.occurrences.filter((o) => !o.paid).slice(0, 3) || [];
+  const overdue = !historic ? (current?.overdueOccurrences ?? []) : [];
+  const unpaid = current?.occurrences.filter((o) => !o.paid) || [];
+  const due = unpaid.slice(0, 3);
+  const moreDueCount = Math.max(0, unpaid.length - 3);
+  const remPref = current?.reminderPreference;
+  const daysBefore = remPref?.daysBefore ?? 3;
+  const dueHorizon = addDays(today, daysBefore);
+  const dueSoon = !historic
+    ? unpaid.filter((o) => o.dueDate >= today && o.dueDate <= dueHorizon)
+    : [];
+  const categoryLimits = new Map(
+    (current?.categories ?? [])
+      .filter((c) => !c.archived && c.monthlyLimit && c.monthlyLimit > 0)
+      .map((c) => [c.name, c.monthlyLimit!]),
+  );
+  const capAlerts =
+    !historic && remPref?.dailyBudgetAlert !== false
+      ? (current?.breakdown ?? []).filter((b) => {
+          const limit = categoryLimits.get(b.category);
+          return Boolean(
+            limit && limit > 0 && cents(b.total) * 100 >= cents(limit) * 80,
+          );
+        })
+      : [];
+  const nf = new Intl.NumberFormat(ar ? "ar-EG" : "en");
+  const handleRepeatLastMonth = async () => {
+    if (repeating) return;
+    setRepeating(true);
+    setRepeatError("");
+    repeatKey.current ||= crypto.randomUUID();
+    try {
+      await mutate((ledger) =>
+        repeatLastCycle(
+          { mode: "monthly", month: today.slice(0, 7) },
+          { carryOverSurplus: false },
+          repeatKey.current,
+          ledger,
+        ),
+      );
+      repeatKey.current = "";
+    } catch (err) {
+      setRepeatError(
+        localizeError(
+          err,
+          ar,
+          w(
+            "Could not repeat last month. Check your cycles in Plan.",
+            "مقدرناش نكرر الشهر اللي فات. راجع الفترات في الخطة.",
+          ),
+        ),
+      );
+    } finally {
+      setRepeating(false);
+    }
+  };
   const categoryColors = new Map(
     current?.categories.map((c) => [c.name, c.color]),
   );
@@ -278,6 +353,129 @@ export default function Home() {
       ) : (
         <>
           {error && <SyncError retry={() => void refresh()} />}
+          {(isOfflineSnapshot || queuedCount > 0) && (
+            <div className="notice offline-banner" role="status">
+              <div className="stack" style={{ gap: "0.2rem" }}>
+                {isOfflineSnapshot && (
+                  <strong>
+                    {w(
+                      "Offline mode — showing your last saved snapshot.",
+                      "أنت أوفلاين — بنعرض آخر نسخة محفوظة على جهازك.",
+                    )}
+                  </strong>
+                )}
+                {queuedCount > 0 && (
+                  <p>
+                    {w(
+                      `${nf.format(queuedCount)} queued ${queuedCount === 1 ? "entry" : "entries"} waiting to sync.`,
+                      `عندك ${nf.format(queuedCount)} ${queuedCount === 1 ? "عملية متأجلة" : "عمليات متأجلة"} في انتظار المزامنة.`,
+                    )}
+                  </p>
+                )}
+              </div>
+              {queuedCount > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-subtle"
+                  disabled={syncingQueue}
+                  onClick={() => void syncNow()}
+                >
+                  {syncingQueue
+                    ? w("Syncing…", "بنزامن…")
+                    : w("Sync now", "زامن دلوقتي")}
+                </button>
+              )}
+            </div>
+          )}
+          {remPref?.inAppEnabled !== false &&
+            (dueSoon.length > 0 || capAlerts.length > 0) && (
+              <section
+                className="notice stack"
+                role="status"
+                style={{ marginBottom: "1rem" }}
+              >
+                <div className="row space-between">
+                  <strong>
+                    {w("Reminders", "تذكيرات مهمة")}
+                  </strong>
+                  <Link className="text-link" href="/settings#reminders">
+                    {w("Settings", "الإعدادات")}
+                  </Link>
+                </div>
+                <p>
+                  {dueSoon.length > 0 && (
+                    <span>
+                      {w(
+                        `${nf.format(dueSoon.length)} payment(s) due within ${nf.format(daysBefore)} day(s).`,
+                        `عندك ${nf.format(dueSoon.length)} التزام مستحق خلال ${nf.format(daysBefore)} يوم.`,
+                      )}
+                    </span>
+                  )}
+                  {dueSoon.length > 0 && capAlerts.length > 0 && " · "}
+                  {capAlerts.length > 0 && (
+                    <span>
+                      {w(
+                        `${nf.format(capAlerts.length)} category budget(s) reached 80%+.`,
+                        `${nf.format(capAlerts.length)} فئة وصلت ٨٠٪ أو أكتر من حدها الشهري.`,
+                      )}
+                    </span>
+                  )}
+                </p>
+              </section>
+            )}
+          {overdue.length > 0 && (
+            <section
+              className="notice stack"
+              role="region"
+              aria-label={w("Overdue payments", "التزامات متأخرة")}
+              style={{ marginBottom: "1rem" }}
+            >
+              <div className="row space-between">
+                <strong>
+                  {w(
+                    `${overdue.length} overdue payment${overdue.length > 1 ? "s" : ""} from previous periods`,
+                    `عندك ${new Intl.NumberFormat("ar-EG").format(overdue.length)} ${overdue.length === 1 ? "التزام متأخر" : "التزامات متأخرة"} من فترات فاتت`,
+                  )}
+                </strong>
+                <Link className="text-link" href="/commitments#payments">
+                  {w("View in Plan", "عرض في الخطة")}
+                </Link>
+              </div>
+              <ul className="due-list">
+                {overdue.slice(0, 4).map((o) => (
+                  <li
+                    key={o.kind + o.commitmentId + o.dueDate}
+                    className="due-row"
+                  >
+                    <div className="entry-main">
+                      <strong dir="auto">{o.name}</strong>
+                      <small className="row">
+                        <span>
+                          {displayDate(o.dueDate, ar, {
+                            day: "numeric",
+                            month: "short",
+                          })}
+                        </span>
+                        <span className="badge badge-danger">
+                          {w("Overdue", "متأخر")}
+                        </span>
+                      </small>
+                    </div>
+                    <div className="row" style={{ flexShrink: 0 }}>
+                      <Money amount={o.amount} currency={current.currency} />
+                      <button
+                        type="button"
+                        className="btn btn-subtle"
+                        onClick={() => setPaying(o)}
+                      >
+                        {w("Pay", "ادفع")}
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {cycle ? (
             <>
               <section
@@ -287,7 +485,28 @@ export default function Home() {
                 <div className="balance-body">
                   <div className="balance-caption">
                     <Icon name="wallet" size={17} />
-                    {w("Available to spend", "المتاح للصرف")}
+                    <span>{w("Available to spend", "المتاح للصرف")}</span>
+                    {numbers.daysLeft !== null && !historic && (
+                      <span className="badge badge-accent days-pill">
+                        {numbers.daysLeft === 1
+                          ? w("1 day left", "فاضل يوم واحد")
+                          : numbers.daysLeft === 2
+                            ? w("2 days left", "فاضل يومين")
+                            : w(
+                                `${numbers.daysLeft} days left`,
+                                `فاضل ${new Intl.NumberFormat("ar-EG").format(numbers.daysLeft)} ${numbers.daysLeft <= 10 ? "أيام" : "يوم"}`,
+                              )}
+                      </span>
+                    )}
+                    {numbers.receipts > 0 && (
+                      <span className="badge badge-good receipts-badge">
+                        {w("Receipts", "مستلم")} +
+                        <Money
+                          amount={numbers.receipts}
+                          currency={current.currency}
+                        />
+                      </span>
+                    )}
                   </div>
                   <div
                     className={
@@ -321,13 +540,27 @@ export default function Home() {
                   <span className="muted">{cycleLabel(cycle, ar)}</span>
                   {numbers.safeDaily !== null && !historic && (
                     <span>
-                      {w("Daily allowance", "المتاح في اليوم")}{" "}
-                      <strong>
+                      {w("Spent today", "مصروف النهارده")}{" "}
+                      <strong
+                        className={
+                          numbers.spentToday > numbers.safeDaily
+                            ? "over"
+                            : undefined
+                        }
+                      >
+                        <Money
+                          amount={numbers.spentToday}
+                          currency={current.currency}
+                        />
+                      </strong>{" "}
+                      <span className="muted">
+                        /{" "}
                         <Money
                           amount={numbers.safeDaily}
                           currency={current.currency}
-                        />
-                      </strong>
+                        />{" "}
+                        {w("daily", "متاح يومياً")}
+                      </span>
                     </span>
                   )}
                 </div>
@@ -356,7 +589,7 @@ export default function Home() {
             </>
           ) : (
             <section className="ledger-sheet first-cycle">
-              <div>
+              <div className="stack">
                 <h2>{w("Set up your budget", "ظبّط ميزانيتك")}</h2>
                 <p className="muted">
                   {w(
@@ -364,9 +597,29 @@ export default function Home() {
                     "اختار شهر أو دورة من يوم القبض علشان تعرف المتاح بعد المصاريف والمدفوعات الجاية.",
                   )}
                 </p>
-                <ActionLink href="/commitments#budget">
-                  {w("Set up a period", "إعداد الفترة")}
-                </ActionLink>
+                {repeatError && (
+                  <p className="error-message" role="alert">
+                    {repeatError}
+                  </p>
+                )}
+                <div className="row">
+                  {overview && overview.cycles.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={repeating}
+                      onClick={() => void handleRepeatLastMonth()}
+                    >
+                      <Icon name="repeat" size={16} />
+                      {repeating
+                        ? w("Repeating…", "بنجهّز…")
+                        : w("Repeat last month", "كرّر الشهر اللي فات")}
+                    </button>
+                  )}
+                  <ActionLink href="/commitments#budget">
+                    {w("Set up a period", "إعداد الفترة")}
+                  </ActionLink>
+                </div>
               </div>
               <div className="paper-mark" aria-hidden="true">
                 <span />
@@ -394,6 +647,7 @@ export default function Home() {
                         key={tx.id}
                         entry={tx}
                         currency={current.currency}
+                        edit={() => setEditing(tx)}
                       />
                     ))}
                   </ul>
@@ -416,6 +670,17 @@ export default function Home() {
                       {current.breakdown.map((c) => {
                         const pct = Math.min(100, Math.round(c.percent * 100));
                         const dotColor = categoryColors.get(c.category);
+                        const limit = categoryLimits.get(c.category);
+                        const capPct =
+                          limit && limit > 0
+                            ? Math.round((cents(c.total) / cents(limit)) * 100)
+                            : null;
+                        const capOver = Boolean(
+                          limit && limit > 0 && cents(c.total) > cents(limit),
+                        );
+                        const capWarn = Boolean(
+                          !capOver && capPct !== null && capPct >= 80,
+                        );
                         return (
                           <li key={c.category}>
                             <Link
@@ -432,13 +697,26 @@ export default function Home() {
                                     style={{ backgroundColor: dotColor }}
                                   />
                                   {categoryLabel(c.category, ar)}
+                                  {capOver && (
+                                    <span className="badge badge-danger cap-over">
+                                      {w(
+                                        `Over cap (${nf.format(capPct!)}%)`,
+                                        `تجاوز الحد (${nf.format(capPct!)}%)`,
+                                      )}
+                                    </span>
+                                  )}
+                                  {capWarn && (
+                                    <span className="badge badge-warn cap-warn">
+                                      {w(
+                                        `${nf.format(capPct!)}% of cap`,
+                                        `${nf.format(capPct!)}% من الحد`,
+                                      )}
+                                    </span>
+                                  )}
                                 </span>
                                 <span className="category-row-values">
                                   <span className="category-pct">
-                                    {new Intl.NumberFormat(
-                                      ar ? "ar-EG" : "en",
-                                    ).format(pct)}
-                                    %
+                                    {nf.format(pct)}%
                                   </span>
                                   <Money
                                     amount={c.total}
@@ -458,6 +736,23 @@ export default function Home() {
                                   }}
                                 />
                               </div>
+                              {limit && limit > 0 && capPct !== null && (
+                                <div className="cap-bar" aria-hidden="true">
+                                  <div
+                                    className={
+                                      "cap-fill" +
+                                      (capOver
+                                        ? " cap-over"
+                                        : capWarn
+                                          ? " cap-warn"
+                                          : "")
+                                    }
+                                    style={{
+                                      width: `${Math.min(100, Math.max(2, capPct))}%`,
+                                    }}
+                                  />
+                                </div>
+                              )}
                             </Link>
                           </li>
                         );
@@ -479,6 +774,34 @@ export default function Home() {
                 <section className="section">
                   <SectionHeading title={w("Budget pace", "معدل الصرف")} />
                   <Pacing points={current.pacing} currency={current.currency} />
+                  {numbers.paceDelta !== null && !historic && (
+                    <p
+                      className={
+                        "pace-status badge " +
+                        (numbers.paceDelta >= -1 ? "badge-good" : "badge-warn")
+                      }
+                    >
+                      {Math.abs(numbers.paceDelta) < 1 ? (
+                        w("Right on track", "ماشي على الميزانية بالظبط")
+                      ) : numbers.paceDelta > 0 ? (
+                        <>
+                          {w("Ahead of budget by", "أقل من المخطط بـ")}{" "}
+                          <Money
+                            amount={numbers.paceDelta}
+                            currency={current.currency}
+                          />
+                        </>
+                      ) : (
+                        <>
+                          {w("Behind pace by", "أسرع من المخطط بـ")}{" "}
+                          <Money
+                            amount={Math.abs(numbers.paceDelta)}
+                            currency={current.currency}
+                          />
+                        </>
+                      )}
+                    </p>
+                  )}
                 </section>
               )}
               <section className="section">
@@ -491,22 +814,59 @@ export default function Home() {
                   }
                 />
                 {due.length ? (
-                  <ul className="due-list">
-                    {due.map((o) => (
-                      <li key={o.commitmentId + o.dueDate}>
-                        <div className="entry-main">
-                          <strong dir="auto">{o.name}</strong>
-                          <small>
-                            {displayDate(o.dueDate, ar, {
-                              day: "numeric",
-                              month: "short",
-                            })}
-                          </small>
-                        </div>
-                        <Money amount={o.amount} currency={current.currency} />
-                      </li>
-                    ))}
-                  </ul>
+                  <>
+                    <ul className="due-list">
+                      {due.map((o) => (
+                        <li
+                          key={o.commitmentId + o.dueDate}
+                          className="due-row"
+                        >
+                          <div className="entry-main">
+                            <strong dir="auto">{o.name}</strong>
+                            <small className="row">
+                              <span>
+                                {displayDate(o.dueDate, ar, {
+                                  day: "numeric",
+                                  month: "short",
+                                })}
+                              </span>
+                              {o.dueDate < today && (
+                                <span className="badge badge-danger">
+                                  {w("Overdue", "متأخر")}
+                                </span>
+                              )}
+                              {o.dueDate === today && (
+                                <span className="badge badge-warn">
+                                  {w("Due today", "مستحق النهارده")}
+                                </span>
+                              )}
+                            </small>
+                          </div>
+                          <div className="row" style={{ flexShrink: 0 }}>
+                            <Money
+                              amount={o.amount}
+                              currency={current.currency}
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-subtle"
+                              onClick={() => setPaying(o)}
+                            >
+                              {w("Pay", "ادفع")}
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                    {moreDueCount > 0 && (
+                      <ActionLink href="/commitments#payments">
+                        {w(
+                          `+${moreDueCount} more`,
+                          `+${new Intl.NumberFormat("ar-EG").format(moreDueCount)} تانيين`,
+                        )}
+                      </ActionLink>
+                    )}
+                  </>
                 ) : (
                   <p className="muted">
                     {w(
@@ -621,6 +981,47 @@ export default function Home() {
             </div>
           </div>
         </>
+      )}
+      {editing && (
+        <EditTransactionModal
+          key={editing.id}
+          transaction={editing}
+          onClose={() => setEditing(null)}
+        />
+      )}
+      {paying && (
+        <Dialog
+          title={w("Confirm payment", "تأكيد الدفعة")}
+          onClose={() => setPaying(null)}
+        >
+          <LedgerForm
+            label={w("Confirm payment", "أكّد الدفعة")}
+            onSaved={() => setPaying(null)}
+            save={(_, key) =>
+              mutate((ledger) =>
+                payOccurrence(
+                  paying.kind,
+                  paying.commitmentId,
+                  paying.dueDate,
+                  key,
+                  ledger,
+                ),
+              )
+            }
+          >
+            <p>
+              <bdi>{paying.name}</bdi> ·{" "}
+              {displayDate(paying.dueDate, ar, {
+                day: "numeric",
+                month: "long",
+                year: "numeric",
+              })}
+            </p>
+            <strong>
+              <Money amount={paying.amount} currency={current?.currency} />
+            </strong>
+          </LedgerForm>
+        </Dialog>
       )}
     </main>
   );

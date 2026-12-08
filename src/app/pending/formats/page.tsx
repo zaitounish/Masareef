@@ -9,6 +9,7 @@ import {
   type FormEvent,
 } from "react";
 import {
+  categoryLabel,
   PageHeading,
   SectionHeading,
   Dialog,
@@ -30,8 +31,10 @@ import {
   previewBankFormat,
   validateBankPattern,
 } from "@/lib/bank-format-parser";
+import { EGYPTIAN_BANK_PRESETS } from "@/lib/bank-format-presets";
 import type {
   BankFormatInput,
+  BankFormatPreset,
   BankFormatView,
   BankDateOrder,
 } from "@/lib/bank-format-types";
@@ -56,22 +59,31 @@ const initial: BankFormatInput = {
   pattern: "",
   direction: "expense",
   currency: null,
+  defaultCategory: null,
   dateOrder: "auto",
 };
 type Preview = ReturnType<typeof previewBankFormat>;
+type EditorDraft = {
+  format: BankFormatView | null;
+  preset?: BankFormatPreset;
+};
 
 function BankFormatEditor({
   format,
+  preset,
   done,
   cancel,
 }: {
   format: BankFormatView | null;
+  preset?: BankFormatPreset;
   done: (saved: BankFormatView) => void;
   cancel: () => void;
 }) {
   const w = useWords();
   const { isRTL: ar } = useTranslation();
   const { mutate, overview } = useStore();
+  const activeCategories =
+    overview?.categories.filter((c) => !c.archived) ?? [];
   const [fields, setFields] = useState<BankFormatInput>(
     format
       ? {
@@ -80,11 +92,14 @@ function BankFormatEditor({
           pattern: format.pattern,
           direction: format.direction,
           currency: format.currency,
+          defaultCategory: format.defaultCategory ?? null,
           dateOrder: format.dateOrder,
         }
-      : initial,
+      : preset
+        ? { ...preset.format }
+        : initial,
   );
-  const [sample, setSample] = useState("");
+  const [sample, setSample] = useState(preset ? preset.sampleMessage : "");
   const [message, setMessage] = useState("");
   const [result, setResult] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
@@ -100,6 +115,12 @@ function BankFormatEditor({
     value: BankFormatInput[K],
   ) {
     setFields((old) => ({ ...old, [key]: value }));
+    setResult(null);
+    setMessage("");
+  }
+  function applyPreset(chosen: BankFormatPreset) {
+    setFields({ ...chosen.format });
+    setSample(chosen.sampleMessage);
     setResult(null);
     setMessage("");
   }
@@ -222,12 +243,13 @@ function BankFormatEditor({
     locked.current = true;
     setBusy(true);
     try {
-      const input = {
+      const input: BankFormatInput = {
         ...fields,
         name: fields.name.trim(),
         sender: fields.sender.trim(),
         pattern: fields.pattern.trim(),
         currency: fields.currency || null,
+        defaultCategory: fields.defaultCategory || null,
       };
       const saved = await mutate((c) =>
         format
@@ -254,6 +276,38 @@ function BankFormatEditor({
           ? w("Edit format", "تعديل الصيغة")
           : w("New format", "صيغة جديدة")}
       </h2>
+      {!format && (
+        <div className="stack" style={{ marginBlock: "0.9rem" }}>
+          <p className="muted">
+            {w(
+              "Start from an Egyptian bank preset or enter your own template:",
+              "ابدأ من صيغة جاهزة لبنك مصري أو اكتب صيغتك بنفسك:",
+            )}
+          </p>
+          <div
+            className="preset-grid"
+            role="group"
+            aria-label={w("Egyptian bank presets", "صيغ جاهزة للبنوك المصرية")}
+            style={{
+              display: "grid",
+              gridTemplateColumns:
+                "repeat(auto-fill, minmax(min(100%, 11rem), 1fr))",
+              gap: "0.45rem",
+            }}
+          >
+            {EGYPTIAN_BANK_PRESETS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className="btn btn-subtle"
+                onClick={() => applyPreset(p)}
+              >
+                {ar ? p.labelAr : p.labelEn}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <form className="format-form stack" onSubmit={save} aria-busy={busy}>
         <fieldset className="stack" disabled={busy}>
           <div className="form-grid">
@@ -316,7 +370,7 @@ function BankFormatEditor({
                 </option>
               </select>
             </label>
-            <label className="field full">
+            <label className="field">
               {w("Fixed currency (optional)", "عملة ثابتة (اختياري)")}
               <input
                 dir="ltr"
@@ -329,6 +383,27 @@ function BankFormatEditor({
                   edit("currency", e.target.value.trim().toUpperCase() || null)
                 }
               />
+            </label>
+            <label className="field">
+              {w("Default category (optional)", "الفئة الافتراضية (اختياري)")}
+              <select
+                value={fields.defaultCategory ?? ""}
+                onChange={(e) =>
+                  edit("defaultCategory", e.target.value || null)
+                }
+              >
+                <option value="">
+                  {w(
+                    "None (auto-learn from reviews)",
+                    "بدون (تتعلّم من المراجعة)",
+                  )}
+                </option>
+                {activeCategories.map((c) => (
+                  <option key={c.id} value={c.name}>
+                    {categoryLabel(c.name, ar)}
+                  </option>
+                ))}
+              </select>
             </label>
           </div>
           <label className="field">
@@ -474,13 +549,12 @@ function BankFormatEditor({
 
 export default function BankFormatsPage() {
   const w = useWords();
+  const { isRTL: ar } = useTranslation();
   const { userId, overview, mutate, revision } = useStore();
   const [formats, setFormats] = useState<BankFormatView[] | null>(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [editor, setEditor] = useState<BankFormatView | null | undefined>(
-    undefined,
-  );
+  const [editor, setEditor] = useState<EditorDraft | undefined>(undefined);
   const [remove, setRemove] = useState<BankFormatView | null>(null);
   const [removing, setRemoving] = useState(false);
   const [notice, setNotice] = useState("");
@@ -562,7 +636,7 @@ export default function BankFormatsPage() {
               disabled={!overview}
               onClick={() => {
                 setNotice("");
-                setEditor(null);
+                setEditor({ format: null });
               }}
             >
               <Icon name="plus" />
@@ -578,75 +652,118 @@ export default function BankFormatsPage() {
       )}
       {editor !== undefined ? (
         <BankFormatEditor
-          key={editor?.id ?? "new"}
-          format={editor}
+          key={editor.format?.id ?? editor.preset?.id ?? "new"}
+          format={editor.format}
+          preset={editor.preset}
           done={saved}
           cancel={() => setEditor(undefined)}
         />
-      ) : error ? (
-        <p className="notice">
-          {w(
-            "Your bank formats could not be loaded.",
-            "مقدرناش نحمّل صيغ البنوك.",
-          )}{" "}
-          <button className="text-action" onClick={refresh}>
-            {w("Retry", "حاول تاني")}
-          </button>
-        </p>
-      ) : !formats ? (
-        <p role="status" className="muted">
-          {w("Loading formats…", "بنحمّل الصيغ…")}
-        </p>
-      ) : formats.length === 0 ? (
-        <section className="section">
-          <SectionHeading
-            title={w("No custom formats yet", "لسه مفيش صيغ خاصة")}
-          />
-          <p>
-            {w(
-              "Common messages are recognized automatically. Add a format when your bank uses different wording. A bank sender can have more than one format.",
-              "الصيغ الشائعة بتتقري تلقائي. ضيف صيغة لو بنكك بيستخدم كلام مختلف. تقدر تحفظ أكتر من صيغة لنفس مرسل البنك.",
-            )}
-          </p>
-        </section>
       ) : (
-        [...groups].map(([sender, items]) => (
-          <section className="section" key={sender}>
-            <SectionHeading title={sender} />
-            <ul className="format-list">
-              {items.map((f) => (
-                <li key={f.id}>
-                  <div>
-                    <strong dir="auto">{f.name}</strong>
-                    <small>
-                      {f.direction === "expense"
-                        ? w("Money out", "فلوس اتدفعت")
-                        : w("Money in", "فلوس اتقبضت")}
-                      {f.currency ? " · " + f.currency : ""}
-                    </small>
-                  </div>
-                  <div className="row">
-                    <button
-                      className="text-action"
-                      onClick={() => {
-                        setEditor(f);
-                        setNotice("");
-                      }}
-                    >
-                      {w("Edit", "تعديل")}
-                    </button>
-                    <button
-                      className="text-action"
-                      onClick={() => setRemove(f)}
-                    >
-                      {w("Remove", "حذف")}
-                    </button>
-                  </div>
-                </li>
+        <>
+          <section className="section">
+            <SectionHeading
+              title={w("Egyptian bank presets", "صيغ جاهزة للبنوك المصرية")}
+            />
+            <p className="muted" style={{ marginBottom: "0.75rem" }}>
+              {w(
+                "Pick a bank to pre-fill its SMS template and sample message.",
+                "اختار بنك عشان تملى صيغة الرسالة والمثال بتلقائية.",
+              )}
+            </p>
+            <div
+              className="preset-grid"
+              style={{
+                display: "grid",
+                gridTemplateColumns:
+                  "repeat(auto-fill, minmax(min(100%, 11rem), 1fr))",
+                gap: "0.45rem",
+              }}
+            >
+              {EGYPTIAN_BANK_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className="btn btn-subtle"
+                  disabled={!overview}
+                  onClick={() => {
+                    setNotice("");
+                    setEditor({ format: null, preset: p });
+                  }}
+                >
+                  {ar ? p.labelAr : p.labelEn}
+                </button>
               ))}
-            </ul>
+            </div>
           </section>
-        ))
+          {error ? (
+            <p className="notice">
+              {w(
+                "Your bank formats could not be loaded.",
+                "مقدرناش نحمّل صيغ البنوك.",
+              )}{" "}
+              <button className="text-action" onClick={refresh}>
+                {w("Retry", "حاول تاني")}
+              </button>
+            </p>
+          ) : !formats ? (
+            <p role="status" className="muted">
+              {w("Loading formats…", "بنحمّل الصيغ…")}
+            </p>
+          ) : formats.length === 0 ? (
+            <section className="section">
+              <SectionHeading
+                title={w("No custom formats yet", "لسه مفيش صيغ خاصة")}
+              />
+              <p>
+                {w(
+                  "Common messages are recognized automatically. Add a format when your bank uses different wording. A bank sender can have more than one format.",
+                  "الصيغ الشائعة بتتقري تلقائي. ضيف صيغة لو بنكك بيستخدم كلام مختلف. تقدر تحفظ أكتر من صيغة لنفس مرسل البنك.",
+                )}
+              </p>
+            </section>
+          ) : (
+            [...groups].map(([sender, items]) => (
+              <section className="section" key={sender}>
+                <SectionHeading title={sender} />
+                <ul className="format-list">
+                  {items.map((f) => (
+                    <li key={f.id}>
+                      <div>
+                        <strong dir="auto">{f.name}</strong>
+                        <small>
+                          {f.direction === "expense"
+                            ? w("Money out", "فلوس اتدفعت")
+                            : w("Money in", "فلوس اتقبضت")}
+                          {f.currency ? " · " + f.currency : ""}
+                          {f.defaultCategory
+                            ? " · " + categoryLabel(f.defaultCategory, ar)
+                            : ""}
+                        </small>
+                      </div>
+                      <div className="row">
+                        <button
+                          className="text-action"
+                          onClick={() => {
+                            setEditor({ format: f });
+                            setNotice("");
+                          }}
+                        >
+                          {w("Edit", "تعديل")}
+                        </button>
+                        <button
+                          className="text-action"
+                          onClick={() => setRemove(f)}
+                        >
+                          {w("Remove", "حذف")}
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))
+          )}
+        </>
       )}
       {remove && (
         <Dialog

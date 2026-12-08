@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import { Navigation } from "@/components/Navigation";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { ToastProvider } from "@/components/ui/Toast";
 import { StoreProvider } from "@/lib/store";
 import { ThemeProvider } from "@/lib/theme";
 import { I18nProvider } from "@/lib/i18n/context";
@@ -85,9 +86,11 @@ export default async function RootLayout({
           <I18nProvider initialLanguage={language}>
             <ThemeProvider initialTheme={theme}>
               <StoreProvider>
-                <ErrorBoundary>
-                  <Navigation>{children}</Navigation>
-                </ErrorBoundary>
+                <ToastProvider>
+                  <ErrorBoundary>
+                    <Navigation>{children}</Navigation>
+                  </ErrorBoundary>
+                </ToastProvider>
               </StoreProvider>
             </ThemeProvider>
           </I18nProvider>

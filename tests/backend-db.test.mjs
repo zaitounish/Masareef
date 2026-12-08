@@ -282,6 +282,7 @@ test(
       assert.deepEqual(await resolveUserKeys(b), {
         groqKey: "synthetic-legacy",
         geminiKey: "synthetic-second",
+        usingSharedFallback: false,
         currency: "EGP",
       });
     } finally {

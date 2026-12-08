@@ -10,12 +10,12 @@ function RecoveryMessage() {
     <main className="page page-narrow">
       <div className="ledger-sheet stack">
         <h1>{isRTL ? "مقدرناش نفتح الصفحة" : "This page could not open"}</h1>
-        <p className="quiet">
+        <p className="muted">
           {isRTL
             ? "حصل خطأ غير متوقع. حمّل الصفحة تاني أو ارجع للرئيسية."
             : "Something went wrong while loading this view. Reload or return to Today."}
         </p>
-        <div className="row-actions">
+        <div className="row">
           <button
             className="btn btn-primary"
             type="button"

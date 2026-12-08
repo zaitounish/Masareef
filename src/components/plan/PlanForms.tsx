@@ -1,20 +1,33 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useStore } from "@/lib/store";
 import {
+  createGameya,
   createGoal,
   createInstallment,
   createRecurringExpense,
-  createGameya,
   depositGoal,
+  getFinanceOverview,
   saveBudgetCycle,
   sweepGoal,
+  updateGameya,
   updateGoal,
+  updateInstallment,
+  updateRecurringExpense,
+  withdrawGoal,
 } from "@/lib/actions";
-import type { BudgetCycle, SavingsGoal, RecurringExpense } from "@/lib/types";
-import { cairoDate, monthDay } from "@/lib/finance";
-import { Money } from "@/components/ui/Daftar";
+import type {
+  BudgetCycle,
+  Gameya,
+  Installment,
+  RecurringExpense,
+  SavingsGoal,
+} from "@/lib/types";
+import { cairoDate, monthDay, periodBounds } from "@/lib/finance";
+import { useTranslation } from "@/lib/i18n/context";
+import { categoryLabel, Money } from "@/components/ui/Daftar";
+import { cycleLabel } from "@/components/ui/LedgerViews";
 import {
   AmountField,
   InputError,
@@ -25,6 +38,35 @@ import {
 
 function today() {
   return cairoDate();
+}
+
+const BILLING_CYCLES: RecurringExpense["billingCycle"][] = [
+  "weekly",
+  "biweekly",
+  "monthly",
+  "quarterly",
+  "semiannual",
+  "yearly",
+];
+
+function billingCycleLabel(
+  cycle: RecurringExpense["billingCycle"],
+  w: (en: string, ar: string) => string,
+) {
+  switch (cycle) {
+    case "weekly":
+      return w("Week", "أسبوع");
+    case "biweekly":
+      return w("Every 2 weeks", "كل أسبوعين");
+    case "monthly":
+      return w("Month", "شهر");
+    case "quarterly":
+      return w("Quarter (3 months)", "كل ٣ شهور");
+    case "semiannual":
+      return w("6 months", "كل ٦ شهور");
+    case "yearly":
+      return w("Year", "سنة");
+  }
 }
 
 export function BudgetForm({
@@ -258,28 +300,83 @@ export function DepositForm({
   done: () => void;
 }) {
   const w = useWords();
-  const { overview, mutate } = useStore();
+  const { isRTL: ar } = useTranslation();
+  const { overview, userId, mutate } = useStore();
   const cycle = overview?.activeCycle;
   const available = overview?.totals.available ?? 0;
   const canUseCycle = Boolean(cycle && available > 0);
+  const currentDay = today();
+  const endedCycle =
+    overview?.cycles
+      .filter((c) => {
+        if (c.id === cycle?.id) return false;
+        const b = periodBounds(c);
+        return Boolean(b.end && b.end < currentDay);
+      })
+      .sort((a, b) =>
+        periodBounds(b).end!.localeCompare(periodBounds(a).end!),
+      )[0] ?? null;
+
+  const [endedAvailable, setEndedAvailable] = useState<{
+    cycleId: string;
+    available: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!endedCycle || !userId) return;
+    let live = true;
+    getFinanceOverview(endedCycle.id)
+      .then((res) => {
+        if (!live || res.ownerId !== userId) return;
+        setEndedAvailable({
+          cycleId: endedCycle.id,
+          available: res.totals.available,
+        });
+      })
+      .catch(() => {
+        /* Ignore if ended cycle lookup fails. */
+      });
+    return () => {
+      live = false;
+    };
+  }, [endedCycle, userId]);
+
+  const endedSurplus =
+    endedCycle && endedAvailable?.cycleId === endedCycle.id
+      ? endedAvailable.available
+      : 0;
   const [source, setSource] = useState(canUseCycle ? "cycle" : "outside");
   const [all, setAll] = useState(false);
+
+  const selectedCycle =
+    source === "cycle" ? cycle : source === "ended" ? endedCycle : null;
+  const selectedAvailable =
+    source === "cycle" ? available : source === "ended" ? endedSurplus : 0;
+
   return (
     <LedgerForm
       label={w("Record transfer", "سجّل التحويل")}
       onSaved={done}
       save={(data, key) => {
-        if (source === "cycle" && (!cycle || available <= 0))
+        if (
+          (source === "cycle" || source === "ended") &&
+          (!selectedCycle || selectedAvailable <= 0)
+        )
           throw new InputError(
             w(
               "No available allowance left in this cycle. Choose money saved elsewhere.",
               "مفيش متاح في الفترة دي. اختار فلوس متحوشة برّه الميزانية.",
             ),
           );
-        if (source === "cycle" && all && cycle)
-          return mutate((ledger) => sweepGoal(cycle.id, goal.id, key, ledger));
+        if ((source === "cycle" || source === "ended") && all && selectedCycle)
+          return mutate((ledger) =>
+            sweepGoal(selectedCycle.id, goal.id, key, ledger),
+          );
         const amount = Number(data.get("amount"));
-        if (source === "cycle" && amount > available)
+        if (
+          (source === "cycle" || source === "ended") &&
+          amount > selectedAvailable
+        )
           throw new InputError(
             w(
               "This amount exceeds what is available in the cycle.",
@@ -291,7 +388,7 @@ export function DepositForm({
             goal.id,
             amount,
             key,
-            source === "cycle" ? cycle?.id : null,
+            selectedCycle ? selectedCycle.id : null,
             ledger,
           ),
         );
@@ -317,6 +414,12 @@ export function DepositForm({
               )}
             </option>
           )}
+          {endedCycle && endedSurplus > 0 && (
+            <option value="ended">
+              {w("Previous period surplus", "فائض الفترة اللي خلصت")} (
+              {cycleLabel(endedCycle, ar)})
+            </option>
+          )}
           <option value="outside">
             {w("Money saved elsewhere", "فلوس متحوشة برّه الميزانية")}
           </option>
@@ -330,7 +433,7 @@ export function DepositForm({
           )}
         </p>
       )}
-      {source === "cycle" && available > 0 && (
+      {(source === "cycle" || source === "ended") && selectedAvailable > 0 && (
         <label className="check-field">
           <input
             type="checkbox"
@@ -340,17 +443,87 @@ export function DepositForm({
           {w("Transfer the full available amount", "حوّل كل المبلغ المتاح")}
         </label>
       )}
-      {all && available > 0 ? (
+      {all && selectedAvailable > 0 ? (
         <p className="notice">
           {w("Available", "المتاح")}{" "}
-          <Money amount={available} currency={overview?.currency} />
+          <Money amount={selectedAvailable} currency={overview?.currency} />
         </p>
       ) : (
         <AmountField
           name="amount"
           label={w("Transfer amount", "مبلغ التحويل")}
-          max={source === "cycle" ? Math.max(0.01, available) : undefined}
+          max={
+            source === "cycle" || source === "ended"
+              ? Math.max(0.01, selectedAvailable)
+              : undefined
+          }
         />
+      )}
+    </LedgerForm>
+  );
+}
+
+export function WithdrawGoalForm({
+  goal,
+  done,
+}: {
+  goal: SavingsGoal;
+  done: () => void;
+}) {
+  const w = useWords();
+  const { overview, mutate } = useStore();
+  const [returnToCycle, setReturnToCycle] = useState(
+    Boolean(overview?.activeCycle),
+  );
+  return (
+    <LedgerForm
+      label={w("Withdraw from goal", "اسحب من الهدف")}
+      onSaved={done}
+      save={(data, key) => {
+        const amount = Number(data.get("amount"));
+        if (!Number.isFinite(amount) || amount <= 0)
+          throw new InputError(
+            w("Enter a positive amount.", "اكتب مبلغ أكبر من صفر."),
+          );
+        if (amount > goal.currentAmount)
+          throw new InputError(
+            w(
+              "Withdrawal exceeds saved balance.",
+              "مبلغ السحب أكبر من المحوّش في الهدف.",
+            ),
+          );
+        return mutate((ledger) =>
+          withdrawGoal(
+            goal.id,
+            amount,
+            key,
+            returnToCycle ? (overview?.activeCycle?.id ?? null) : null,
+            ledger,
+          ),
+        );
+      }}
+    >
+      <p className="muted">
+        <bdi>{goal.title}</bdi> · {w("Saved", "المحوّش")}{" "}
+        <Money amount={goal.currentAmount} currency={overview?.currency} />
+      </p>
+      <AmountField
+        name="amount"
+        label={w("Withdrawal amount", "مبلغ السحب")}
+        max={Math.max(0.01, goal.currentAmount)}
+      />
+      {overview?.activeCycle && (
+        <label className="check-field">
+          <input
+            type="checkbox"
+            checked={returnToCycle}
+            onChange={(e) => setReturnToCycle(e.target.checked)}
+          />
+          {w(
+            "Count as cash received in the active cycle",
+            "سجّلها كمبلغ مستلم في الفترة الحالية",
+          )}
+        </label>
       )}
     </LedgerForm>
   );
@@ -360,10 +533,18 @@ export type ScheduleKind = "installment" | "recurring" | "gameya";
 
 export function ScheduleForm({ done }: { done: () => void }) {
   const w = useWords();
-  const { mutate } = useStore();
+  const { isRTL: ar } = useTranslation();
+  const { overview, mutate } = useStore();
   const [kind, setKind] = useState<ScheduleKind>("recurring");
   const [frequency, setFrequency] =
     useState<RecurringExpense["billingCycle"]>("monthly");
+  const activeCategories =
+    overview?.categories.filter((c) => !c.archived) ?? [];
+  const defaultCat = (fallback: string) =>
+    activeCategories.some((c) => c.name === fallback)
+      ? fallback
+      : (activeCategories[0]?.name ?? fallback);
+
   return (
     <LedgerForm
       label={w("Save schedule", "احفظ المواعيد")}
@@ -373,6 +554,10 @@ export function ScheduleForm({ done }: { done: () => void }) {
         const startDate = fieldText(data, "start");
         const dueDay = Number(startDate.slice(8));
         const totalMonths = Number(data.get("months"));
+        const chosenCategory = fieldText(data, "category");
+        const openingPaidRaw = fieldText(data, "openingPaidMonths");
+        const openingPaidMonths = openingPaidRaw ? Number(openingPaidRaw) : 0;
+
         if (kind === "recurring")
           return mutate((ledger) =>
             createRecurringExpense(
@@ -382,7 +567,7 @@ export function ScheduleForm({ done }: { done: () => void }) {
                 billingCycle: frequency,
                 startDate,
                 dueDay,
-                category: "Bills",
+                category: chosenCategory || defaultCat("Bills"),
               },
               key,
               ledger,
@@ -406,6 +591,13 @@ export function ScheduleForm({ done }: { done: () => void }) {
                 "اختار قسط يسيب جزء للقسط الأخير.",
               ),
             );
+          if (openingPaidMonths < 0 || openingPaidMonths >= totalMonths)
+            throw new InputError(
+              w(
+                "Already paid months must be less than total months.",
+                "الشهور المدفوعة قبل كده لازم تكون أقل من إجمالي الشهور.",
+              ),
+            );
           return mutate((ledger) =>
             createInstallment(
               {
@@ -413,10 +605,11 @@ export function ScheduleForm({ done }: { done: () => void }) {
                 totalAmount,
                 monthlyAmount,
                 totalMonths,
+                openingPaidMonths,
                 startDate,
                 dueDay,
                 provider: fieldText(data, "provider") || undefined,
-                category: "Instalments",
+                category: chosenCategory || defaultCat("Instalments"),
               },
               key,
               ledger,
@@ -431,12 +624,20 @@ export function ScheduleForm({ done }: { done: () => void }) {
               "دور القبض لازم يكون جوه مدة الجمعية.",
             ),
           );
+        if (openingPaidMonths < 0 || openingPaidMonths >= totalMonths)
+          throw new InputError(
+            w(
+              "Already paid months must be less than total months.",
+              "الشهور المدفوعة قبل كده لازم تكون أقل من إجمالي الشهور.",
+            ),
+          );
         return mutate((ledger) =>
           createGameya(
             {
               name,
               monthlyShare: Number(data.get("amount")),
               totalMonths,
+              openingPaidMonths,
               payoutMonth,
               payoutAmount: Number(data.get("payout")),
               startDate,
@@ -478,9 +679,28 @@ export function ScheduleForm({ done }: { done: () => void }) {
                 setFrequency(e.target.value as RecurringExpense["billingCycle"])
               }
             >
-              <option value="weekly">{w("Week", "أسبوع")}</option>
-              <option value="monthly">{w("Month", "شهر")}</option>
-              <option value="yearly">{w("Year", "سنة")}</option>
+              {BILLING_CYCLES.map((cycle) => (
+                <option key={cycle} value={cycle}>
+                  {billingCycleLabel(cycle, w)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {kind !== "gameya" && activeCategories.length > 0 && (
+          <label className="field">
+            {w("Category", "الفئة")}
+            <select
+              name="category"
+              defaultValue={defaultCat(
+                kind === "installment" ? "Instalments" : "Bills",
+              )}
+            >
+              {activeCategories.map((c) => (
+                <option key={c.id} value={c.name}>
+                  {categoryLabel(c.name, ar)}
+                </option>
+              ))}
             </select>
           </label>
         )}
@@ -501,17 +721,30 @@ export function ScheduleForm({ done }: { done: () => void }) {
           />
         )}
         {kind !== "recurring" && (
-          <label className="field">
-            {w("Number of months", "عدد الشهور")}
-            <input
-              name="months"
-              type="number"
-              min="1"
-              max="600"
-              step="1"
-              required
-            />
-          </label>
+          <div className="form-grid">
+            <label className="field">
+              {w("Number of months", "عدد الشهور")}
+              <input
+                name="months"
+                type="number"
+                min="1"
+                max="600"
+                step="1"
+                required
+              />
+            </label>
+            <label className="field">
+              {w("Already paid months", "شهور مدفوعة قبل كده")}
+              <input
+                name="openingPaidMonths"
+                type="number"
+                min="0"
+                max="599"
+                step="1"
+                defaultValue="0"
+              />
+            </label>
+          </div>
         )}
         {kind === "installment" && (
           <>
@@ -542,6 +775,369 @@ export function ScheduleForm({ done }: { done: () => void }) {
           </div>
         )}
       </div>
+    </LedgerForm>
+  );
+}
+
+export function EditInstallmentForm({
+  item,
+  done,
+}: {
+  item: Installment;
+  done: () => void;
+}) {
+  const w = useWords();
+  const { isRTL: ar } = useTranslation();
+  const { overview, mutate } = useStore();
+  const activeCategories =
+    overview?.categories.filter((c) => !c.archived) ?? [];
+  return (
+    <LedgerForm
+      label={w("Save changes", "احفظ التعديلات")}
+      onSaved={done}
+      save={(data) => {
+        const name = fieldText(data, "name");
+        const totalAmount = Number(data.get("totalAmount"));
+        const monthlyAmount = Number(data.get("monthlyAmount"));
+        const totalMonths = Number(data.get("totalMonths"));
+        const openingPaidMonths = Number(data.get("openingPaidMonths") || 0);
+        const dueDay = Number(data.get("dueDay"));
+        const provider = fieldText(data, "provider") || null;
+        const category = fieldText(data, "category") || item.category;
+        const status = fieldText(data, "status") as Installment["status"];
+        const notes = fieldText(data, "notes") || null;
+        if (
+          monthlyAmount <= 0 ||
+          Math.round(monthlyAmount * 100) > Math.round(totalAmount * 100) ||
+          Math.round(monthlyAmount * 100) * (totalMonths - 1) >=
+            Math.round(totalAmount * 100)
+        )
+          throw new InputError(
+            w(
+              "Choose a payment that leaves an amount for the final installment.",
+              "اختار قسط يسيب جزء للقسط الأخير.",
+            ),
+          );
+        if (openingPaidMonths < 0 || openingPaidMonths >= totalMonths)
+          throw new InputError(
+            w(
+              "Already paid months must be less than total months.",
+              "الشهور المدفوعة قبل كده لازم تكون أقل من إجمالي الشهور.",
+            ),
+          );
+        return mutate((ledger) =>
+          updateInstallment(
+            item.id,
+            {
+              name,
+              totalAmount,
+              monthlyAmount,
+              totalMonths,
+              openingPaidMonths,
+              dueDay,
+              provider,
+              category,
+              status,
+              notes,
+            },
+            ledger,
+          ),
+        );
+      }}
+    >
+      <label className="field">
+        {w("Name", "الاسم")}
+        <input name="name" required maxLength={100} defaultValue={item.name} />
+      </label>
+      <div className="form-grid">
+        <AmountField
+          name="totalAmount"
+          label={w("Total to repay", "إجمالي المبلغ")}
+          value={item.totalAmount}
+        />
+        <AmountField
+          name="monthlyAmount"
+          label={w("Monthly payment", "القسط الشهري")}
+          value={item.monthlyAmount}
+        />
+      </div>
+      <div className="form-grid">
+        <label className="field">
+          {w("Number of months", "عدد الشهور")}
+          <input
+            name="totalMonths"
+            type="number"
+            min="1"
+            max="600"
+            required
+            defaultValue={item.totalMonths}
+          />
+        </label>
+        <label className="field">
+          {w("Already paid months", "شهور مدفوعة قبل كده")}
+          <input
+            name="openingPaidMonths"
+            type="number"
+            min="0"
+            max="599"
+            defaultValue={item.openingPaidMonths}
+          />
+        </label>
+      </div>
+      <div className="form-grid">
+        <label className="field">
+          {w("Due day", "يوم الاستحقاق")}
+          <input
+            name="dueDay"
+            type="number"
+            min="1"
+            max="31"
+            required
+            defaultValue={item.dueDay}
+          />
+        </label>
+        <label className="field">
+          {w("Status", "الحالة")}
+          <select name="status" defaultValue={item.status}>
+            <option value="active">{w("Active", "شغّال")}</option>
+            <option value="paused">{w("Paused", "متوقف مؤقتاً")}</option>
+            <option value="completed">{w("Completed", "مكتمل")}</option>
+          </select>
+        </label>
+      </div>
+      <div className="form-grid">
+        <label className="field">
+          {w("Provider (optional)", "الجهة (اختياري)")}
+          <input
+            name="provider"
+            maxLength={100}
+            defaultValue={item.provider ?? ""}
+          />
+        </label>
+        <label className="field">
+          {w("Category", "الفئة")}
+          <select name="category" defaultValue={item.category}>
+            {activeCategories.map((c) => (
+              <option key={c.id} value={c.name}>
+                {categoryLabel(c.name, ar)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <label className="field">
+        {w("Notes (optional)", "ملاحظات (اختياري)")}
+        <input name="notes" maxLength={1000} defaultValue={item.notes ?? ""} />
+      </label>
+    </LedgerForm>
+  );
+}
+
+export function EditRecurringForm({
+  item,
+  done,
+}: {
+  item: RecurringExpense;
+  done: () => void;
+}) {
+  const w = useWords();
+  const { isRTL: ar } = useTranslation();
+  const { overview, mutate } = useStore();
+  const [isActive, setIsActive] = useState(item.isActive);
+  const activeCategories =
+    overview?.categories.filter((c) => !c.archived) ?? [];
+  return (
+    <LedgerForm
+      label={w("Save changes", "احفظ التعديلات")}
+      onSaved={done}
+      save={(data) =>
+        mutate((ledger) =>
+          updateRecurringExpense(
+            item.id,
+            {
+              name: fieldText(data, "name"),
+              amount: Number(data.get("amount")),
+              billingCycle: fieldText(
+                data,
+                "billingCycle",
+              ) as RecurringExpense["billingCycle"],
+              dueDay: Number(data.get("dueDay")),
+              category: fieldText(data, "category") || item.category,
+              isActive,
+              notes: fieldText(data, "notes") || null,
+            },
+            ledger,
+          ),
+        )
+      }
+    >
+      <label className="field">
+        {w("Name", "الاسم")}
+        <input name="name" required maxLength={100} defaultValue={item.name} />
+      </label>
+      <div className="form-grid">
+        <AmountField
+          name="amount"
+          label={w("Payment amount", "قيمة الدفعة")}
+          value={item.amount}
+        />
+        <label className="field">
+          {w("Repeat every", "التكرار")}
+          <select name="billingCycle" defaultValue={item.billingCycle}>
+            {BILLING_CYCLES.map((cycle) => (
+              <option key={cycle} value={cycle}>
+                {billingCycleLabel(cycle, w)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="form-grid">
+        <label className="field">
+          {w("Due day", "يوم الاستحقاق")}
+          <input
+            name="dueDay"
+            type="number"
+            min="1"
+            max="31"
+            required
+            defaultValue={item.dueDay}
+          />
+        </label>
+        <label className="field">
+          {w("Category", "الفئة")}
+          <select name="category" defaultValue={item.category}>
+            {activeCategories.map((c) => (
+              <option key={c.id} value={c.name}>
+                {categoryLabel(c.name, ar)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <label className="field">
+        {w("Notes (optional)", "ملاحظات (اختياري)")}
+        <input name="notes" maxLength={1000} defaultValue={item.notes ?? ""} />
+      </label>
+      <label className="check-field">
+        <input
+          type="checkbox"
+          checked={isActive}
+          onChange={(e) => setIsActive(e.target.checked)}
+        />
+        {w("Active in payment schedule", "مفعّلة في مواعيد الدفعات")}
+      </label>
+    </LedgerForm>
+  );
+}
+
+export function EditGameyaForm({
+  item,
+  done,
+}: {
+  item: Gameya;
+  done: () => void;
+}) {
+  const w = useWords();
+  const { mutate } = useStore();
+  const [isActive, setIsActive] = useState(item.isActive);
+  return (
+    <LedgerForm
+      label={w("Save changes", "احفظ التعديلات")}
+      onSaved={done}
+      save={(data) => {
+        const totalMonths = Number(data.get("totalMonths"));
+        const payoutMonth = Number(data.get("payoutMonth"));
+        const openingPaidMonths = Number(data.get("openingPaidMonths") || 0);
+        if (payoutMonth > totalMonths)
+          throw new InputError(
+            w(
+              "Your payout turn must be within the term.",
+              "دور القبض لازم يكون جوه مدة الجمعية.",
+            ),
+          );
+        if (openingPaidMonths < 0 || openingPaidMonths >= totalMonths)
+          throw new InputError(
+            w(
+              "Already paid months must be less than total months.",
+              "الشهور المدفوعة قبل كده لازم تكون أقل من إجمالي الشهور.",
+            ),
+          );
+        return mutate((ledger) =>
+          updateGameya(
+            item.id,
+            {
+              name: fieldText(data, "name"),
+              monthlyShare: Number(data.get("monthlyShare")),
+              totalMonths,
+              openingPaidMonths,
+              payoutMonth,
+              payoutAmount: Number(data.get("payoutAmount")),
+              isActive,
+            },
+            ledger,
+          ),
+        );
+      }}
+    >
+      <label className="field">
+        {w("Name", "الاسم")}
+        <input name="name" required maxLength={100} defaultValue={item.name} />
+      </label>
+      <div className="form-grid">
+        <AmountField
+          name="monthlyShare"
+          label={w("Monthly share", "السهم الشهري")}
+          value={item.monthlyShare}
+        />
+        <AmountField
+          name="payoutAmount"
+          label={w("Payout amount", "مبلغ القبض")}
+          value={item.payoutAmount}
+        />
+      </div>
+      <div className="form-grid">
+        <label className="field">
+          {w("Number of months", "عدد الشهور")}
+          <input
+            name="totalMonths"
+            type="number"
+            min="1"
+            max="600"
+            required
+            defaultValue={item.totalMonths}
+          />
+        </label>
+        <label className="field">
+          {w("Already paid months", "شهور مدفوعة قبل كده")}
+          <input
+            name="openingPaidMonths"
+            type="number"
+            min="0"
+            max="599"
+            defaultValue={item.openingPaidMonths}
+          />
+        </label>
+      </div>
+      <label className="field">
+        {w("Payout turn", "دور القبض")}
+        <input
+          name="payoutMonth"
+          type="number"
+          min="1"
+          max="600"
+          required
+          defaultValue={item.payoutMonth}
+        />
+      </label>
+      <label className="check-field">
+        <input
+          type="checkbox"
+          checked={isActive}
+          onChange={(e) => setIsActive(e.target.checked)}
+        />
+        {w("Active in payment schedule", "مفعّلة في مواعيد الدفعات")}
+      </label>
     </LedgerForm>
   );
 }

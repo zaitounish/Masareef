@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
@@ -113,6 +113,8 @@ test(
   { skip: !testUrl },
   async () => {
     process.env.DATABASE_URL = verifiedUrl();
+    process.env.NEXTAUTH_SECRET =
+      process.env.NEXTAUTH_SECRET || randomBytes(32).toString("hex");
     const src = fileURLToPath(new URL("../src", import.meta.url));
     const sessionFile = fileURLToPath(
       new URL("support/finance-session.mjs", import.meta.url),
@@ -341,6 +343,8 @@ test(
   { skip: !testUrl },
   async () => {
     process.env.DATABASE_URL = verifiedUrl();
+    process.env.NEXTAUTH_SECRET =
+      process.env.NEXTAUTH_SECRET || randomBytes(32).toString("hex");
     const src = fileURLToPath(new URL("../src", import.meta.url));
     const sessionFile = fileURLToPath(
       new URL("support/finance-session.mjs", import.meta.url),

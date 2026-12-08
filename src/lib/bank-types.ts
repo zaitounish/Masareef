@@ -1,4 +1,5 @@
 export type BankDirection = "expense" | "income";
+export type BankReviewDirection = BankDirection | "refund" | "wallet_transfer";
 export type BankAlertStatus = "pending" | "approved" | "denied" | "reversed";
 
 export interface BankAlertCandidate {
@@ -21,21 +22,38 @@ export interface BankAlertView extends BankAlertCandidate {
   decidedAt: string | null;
   transactionId: string | null;
   possibleDuplicate: boolean;
+  suggestedCategory?: string | null;
 }
 
 export interface BankReview {
-  direction: BankDirection;
+  direction: BankReviewDirection;
   amount: number;
   currency: string;
   postedOn: string;
   description: string;
   category?: string;
   confirmedSettlement?: boolean;
+  walletId?: string | null;
+  fromWalletId?: string | null;
+  toWalletId?: string | null;
+  originalAmount?: number | null;
+  originalCurrency?: string | null;
   commitment?: {
     kind: "installment" | "recurring" | "gameya";
     id: string;
     dueDate: string;
   };
+}
+
+export type BankBulkAction = "approve" | "deny";
+
+export interface BankBulkOptions {
+  category?: string;
+}
+
+export interface BankBulkResult {
+  count: number;
+  items: BankAlertView[];
 }
 
 export interface BankDelivery {

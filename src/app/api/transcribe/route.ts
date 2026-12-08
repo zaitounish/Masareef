@@ -6,7 +6,7 @@ import { LedgerError } from "@/lib/finance-db";
 import {
   extractGeminiText,
   geminiEndpoint,
-  providerJson,
+  providerJsonDetailed,
   voiceError,
 } from "@/lib/voice";
 
@@ -127,6 +127,7 @@ export async function POST(req: Request) {
         "This audio format is unsupported.",
       );
     const keys = await resolveUserKeys(id);
+    const serverGeminiKey = process.env.GEMINI_API_KEY?.trim() ?? "";
     if (!keys.groqKey && !keys.geminiKey)
       return voiceError(
         400,
@@ -139,6 +140,7 @@ export async function POST(req: Request) {
       keys.usingSharedFallback ? 20 : 60,
     );
     if (!quota.allowed) return limitedResponse(quota.retryAfter);
+    let sharedQuotaChecked = false;
     if (keys.usingSharedFallback) {
       const sharedQuota = await rateLimit(
         "transcription-shared",
@@ -146,31 +148,25 @@ export async function POST(req: Request) {
         200,
       );
       if (!sharedQuota.allowed) return limitedResponse(sharedQuota.retryAfter);
+      sharedQuotaChecked = true;
     }
-    let text = "";
-    if (keys.groqKey) {
-      const body = new FormData();
-      body.append("file", file, `note.${extensions[mime]}`);
-      body.append("model", "whisper-large-v3");
-      const language = form?.get("language");
-      if (typeof language === "string" && ["en", "ar", "sq"].includes(language))
-        body.append("language", language);
-      const data = await providerJson(
-        "https://api.groq.com/openai/v1/audio/transcriptions",
-        {
-          method: "POST",
-          body,
-          headers: { Authorization: `Bearer ${keys.groqKey}` },
-        },
+    const ensureSharedQuota = async () => {
+      if (sharedQuotaChecked) return null;
+      const sharedQuota = await rateLimit(
+        "transcription-shared",
+        "global",
+        200,
       );
-      if (typeof data?.text === "string") text = data.text.trim();
-    }
-    if (!text && keys.geminiKey) {
-      const data = await providerJson(geminiEndpoint(), {
+      if (!sharedQuota.allowed) return limitedResponse(sharedQuota.retryAfter);
+      sharedQuotaChecked = true;
+      return null;
+    };
+    async function callGemini(apiKey: string) {
+      return providerJsonDetailed(geminiEndpoint(), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-goog-api-key": keys.geminiKey,
+          "x-goog-api-key": apiKey,
         },
         body: JSON.stringify({
           contents: [
@@ -190,7 +186,58 @@ export async function POST(req: Request) {
           ],
         }),
       });
-      text = extractGeminiText(data).trim();
+    }
+    let text = "";
+    let personalAuthFailed = false;
+    if (keys.groqKey) {
+      const body = new FormData();
+      body.append("file", file, `note.${extensions[mime]}`);
+      body.append("model", "whisper-large-v3");
+      const language = form?.get("language");
+      if (typeof language === "string" && ["en", "ar"].includes(language))
+        body.append("language", language);
+      const res = await providerJsonDetailed(
+        "https://api.groq.com/openai/v1/audio/transcriptions",
+        {
+          method: "POST",
+          body,
+          headers: { Authorization: `Bearer ${keys.groqKey}` },
+        },
+      );
+      if (!res.ok && (res.status === 401 || res.status === 403)) {
+        personalAuthFailed = true;
+      }
+      if (res.ok) {
+        const data = res.data as { text?: unknown } | null;
+        if (typeof data?.text === "string") text = data.text.trim();
+      }
+    }
+    if (!text && keys.geminiKey) {
+      const usingServerKey =
+        Boolean(serverGeminiKey) &&
+        keys.geminiKey === serverGeminiKey &&
+        !keys.usingSharedFallback;
+      if (usingServerKey) {
+        const limitErr = await ensureSharedQuota();
+        if (limitErr) return limitErr;
+      }
+      const res = await callGemini(keys.geminiKey);
+      if (res.ok) {
+        text = extractGeminiText(res.data).trim();
+      } else if (
+        (res.status === 401 || res.status === 403) &&
+        keys.geminiKey !== serverGeminiKey
+      ) {
+        personalAuthFailed = true;
+        if (serverGeminiKey) {
+          const limitErr = await ensureSharedQuota();
+          if (limitErr) return limitErr;
+          const fallbackRes = await callGemini(serverGeminiKey);
+          if (fallbackRes.ok) {
+            text = extractGeminiText(fallbackRes.data).trim();
+          }
+        }
+      }
     }
     if (!text)
       return voiceError(
@@ -199,7 +246,9 @@ export async function POST(req: Request) {
         "The recording could not be transcribed.",
       );
     return Response.json(
-      { text },
+      personalAuthFailed
+        ? { text, warning: "personal_key_auth_failed" }
+        : { text },
       { headers: { "Cache-Control": "private, no-store" } },
     );
   } catch (err) {

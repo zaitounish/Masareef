@@ -1,9 +1,17 @@
+import { ZodError } from "zod";
 import { prisma } from "@/lib/prisma";
-import { ownerId, LedgerError } from "@/lib/finance-db";
+import { ownerId, LedgerError, ledgerWhere } from "@/lib/finance-db";
 import { rateLimit, limitedResponse } from "@/lib/rate-limit";
 import { cairoDate } from "@/lib/finance";
 import { csvHeader, csvEntry } from "@/lib/ledger-csv";
 import { serializeTransaction } from "@/lib/serializers";
+import { ledgerQuerySchema } from "@/lib/validation";
+
+const exportFilterSchema = ledgerQuerySchema.omit({
+  cursor: true,
+  limit: true,
+  sort: true,
+});
 
 export const runtime = "nodejs";
 export async function GET(req: Request) {
@@ -22,7 +30,21 @@ export async function GET(req: Request) {
   try {
     const quota = await rateLimit("csv-export", userId, 30);
     if (!quota.allowed) return limitedResponse(quota.retryAfter);
-    const [prefs, clock] = await Promise.all([
+    const opt = (key: string) => {
+      const value = query.get(key);
+      return value && value.length ? value : undefined;
+    };
+    const filters = exportFilterSchema.parse({
+      cycleId: opt("cycleId"),
+      month: opt("month"),
+      from: opt("from"),
+      to: opt("to"),
+      category: opt("category"),
+      kind: opt("kind"),
+      search: opt("search"),
+    });
+    const [baseWhere, prefs, clock] = await Promise.all([
+      ledgerWhere(prisma, userId, filters),
       prisma.user.findUniqueOrThrow({
         where: { id: userId },
         select: { currency: true, language: true },
@@ -43,16 +65,20 @@ export async function GET(req: Request) {
           const cursor = after;
           const rows = await prisma.transaction.findMany({
             where: {
-              userId,
-              createdAt: { lte: asOf },
-              ...(cursor
-                ? {
-                    OR: [
-                      { postedOn: { lt: cursor.postedOn } },
-                      { postedOn: cursor.postedOn, id: { lt: cursor.id } },
-                    ],
-                  }
-                : {}),
+              AND: [
+                baseWhere,
+                { createdAt: { lte: asOf } },
+                ...(cursor
+                  ? [
+                      {
+                        OR: [
+                          { postedOn: { lt: cursor.postedOn } },
+                          { postedOn: cursor.postedOn, id: { lt: cursor.id } },
+                        ],
+                      },
+                    ]
+                  : []),
+              ],
             },
             orderBy: [{ postedOn: "desc" }, { id: "desc" }],
             take: 300,
@@ -90,6 +116,18 @@ export async function GET(req: Request) {
       },
     });
   } catch (err) {
+    if (err instanceof ZodError) {
+      return Response.json(
+        { error: err.issues.map((x) => x.message).join(", ") },
+        { status: 400, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
+    if (err instanceof LedgerError) {
+      return Response.json(
+        { error: err.message },
+        { status: err.status, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
     console.error("[export-error]", err instanceof Error ? err.name : "unknown");
     return Response.json(
       { error: "Could not export ledger." },

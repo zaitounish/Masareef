@@ -7,6 +7,7 @@ import {
   SYSTEM_CATEGORIES,
   CATEGORY_COLORS,
   type BudgetCycle,
+  type CommitmentKind,
   type Transaction,
   type FinanceOverview,
   type LedgerQuery,
@@ -15,6 +16,7 @@ import {
 } from "./types";
 import {
   cairoDate,
+  addDays,
   periodBounds,
   openCycleHorizon,
   agendaForPeriod,
@@ -24,6 +26,7 @@ import {
   dateColumn,
   validDay,
 } from "./finance";
+import { matchingCategoriesForSearch } from "./i18n/categories";
 import {
   serializeCycle,
   serializeGoal,
@@ -32,6 +35,9 @@ import {
   serializeInstallment,
   serializeRecurringExpense,
   serializeGameya,
+  serializeWallet,
+  serializeDebt,
+  serializeReminderPreference,
 } from "./serializers";
 import {
   monthSchema,
@@ -200,6 +206,99 @@ export async function requireCategory(tx: Db, userId: string, name: string) {
   if (!category || category.archived)
     throw new LedgerError("Choose an available category");
 }
+export async function requireWallet(tx: Db, userId: string, walletId: string) {
+  const wallet = await tx.wallet.findFirst({
+    where: { id: walletId, userId, archived: false },
+  });
+  if (!wallet) throw new LedgerError("Wallet not found", 404);
+  return wallet;
+}
+async function adjustWalletBalance(
+  tx: Db,
+  userId: string,
+  walletId: string,
+  delta: number,
+) {
+  if (delta === 0) return;
+  await tx.wallet.updateMany({
+    where: { id: walletId, userId },
+    data: {
+      balance: delta > 0 ? { increment: delta } : { decrement: -delta },
+    },
+  });
+}
+export async function applyWalletBalance(
+  tx: Db,
+  userId: string,
+  kind: string,
+  amount: number,
+  walletId?: string | null,
+  toWalletId?: string | null,
+  reverse = false,
+) {
+  const mult = reverse ? -1 : 1;
+  if (kind === "wallet_transfer") {
+    if (walletId) await adjustWalletBalance(tx, userId, walletId, -amount * mult);
+    if (toWalletId) await adjustWalletBalance(tx, userId, toWalletId, amount * mult);
+    return;
+  }
+  if (!walletId) return;
+  const direction = kind === "receipt" || kind === "refund" ? 1 : -1;
+  await adjustWalletBalance(tx, userId, walletId, direction * amount * mult);
+}
+export async function refreshPaymentState(
+  tx: Db,
+  userId: string,
+  kind: CommitmentKind,
+  id: string,
+) {
+  const paid = await tx.transaction.aggregate({
+    where: { userId, kind: "commitment", sourceType: kind, sourceId: id },
+    _count: { id: true },
+    _max: { date: true },
+  });
+  if (kind === "recurring") {
+    const r = await tx.recurringExpense.findFirst({ where: { id, userId } });
+    if (r)
+      await tx.recurringExpense.update({
+        where: { id },
+        data: { lastPaidDate: paid._max.date ?? r.legacyPaidThrough },
+      });
+    return;
+  }
+  if (kind === "installment") {
+    const i = await tx.installment.findFirst({ where: { id, userId } });
+    if (!i) return;
+    const count = i.openingPaidMonths + paid._count.id;
+    await tx.installment.update({
+      where: { id },
+      data: {
+        paidMonths: count,
+        status:
+          count >= i.totalMonths
+            ? "completed"
+            : i.status === "paused"
+              ? "paused"
+              : "active",
+        lastPaidDate:
+          paid._max.date ??
+          (i.openingPaidMonths > 0 ? i.lastPaidDate : null),
+      },
+    });
+    return;
+  }
+  const g = await tx.gameya.findFirst({ where: { id, userId } });
+  if (g)
+    await tx.gameya.update({
+      where: { id },
+      data: {
+        paidMonths: g.openingPaidMonths + paid._count.id,
+        lastPaidDate:
+          paid._max.date ??
+          (g.openingPaidMonths > 0 ? g.lastPaidDate : null),
+      },
+    });
+}
 export async function fetchAgendaPlans(tx: Db, userId: string) {
   const [i, r, g] = await Promise.all([
     tx.installment.findMany({ where: { userId, archived: false } }),
@@ -312,7 +411,8 @@ export async function periodFacts(
       where: {
         userId,
         mode: "custom",
-        startDate: { gt: sqlDay(bounds.start) },
+        ...(cycle ? { id: { not: cycle.id } } : {}),
+        startDate: { gte: sqlDay(addDays(bounds.start, 1)) },
       },
       orderBy: { startDate: "asc" },
       select: { startDate: true },
@@ -389,6 +489,7 @@ export async function periodFacts(
       today,
       bounds,
       allocations,
+      agendaUntil,
     ),
   };
 }
@@ -398,29 +499,43 @@ export async function overviewFor(
   id?: string,
 ): Promise<FinanceOverview> {
   const today = cairoDate();
-  const [dbCycles, dbGoals, dbCats, plans, user] = await Promise.all([
-    tx.budgetCycle.findMany({
-      where: { userId },
-      orderBy: { createdAt: "desc" },
-    }),
-    tx.goal.findMany({
-      where: { userId, archived: false },
-      orderBy: { createdAt: "desc" },
-    }),
-    tx.category.findMany({
-      where: { userId },
-      orderBy: [{ order: "asc" }, { name: "asc" }],
-    }),
-    fetchAgendaPlans(tx, userId),
-    tx.user.findUniqueOrThrow({
-      where: { id: userId },
-      select: {
-        currency: true,
-        currencyConfirmedAt: true,
-        currencyLockedAt: true,
-      },
-    }),
-  ]);
+  const [dbCycles, dbGoals, dbCats, plans, user, dbWallets, dbDebts, dbReminderPref] =
+    await Promise.all([
+      tx.budgetCycle.findMany({
+        where: { userId },
+        orderBy: { createdAt: "desc" },
+      }),
+      tx.goal.findMany({
+        where: { userId, archived: false },
+        orderBy: { createdAt: "desc" },
+      }),
+      tx.category.findMany({
+        where: { userId },
+        orderBy: [{ order: "asc" }, { name: "asc" }],
+      }),
+      fetchAgendaPlans(tx, userId),
+      tx.user.findUniqueOrThrow({
+        where: { id: userId },
+        select: {
+          currency: true,
+          currencyConfirmedAt: true,
+          currencyLockedAt: true,
+          discreetMode: true,
+          preferredAddMode: true,
+        },
+      }),
+      tx.wallet.findMany({
+        where: { userId, archived: false },
+        orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+      }),
+      tx.debt.findMany({
+        where: { userId, archived: false },
+        orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+      }),
+      tx.reminderPreference.findUnique({
+        where: { userId },
+      }),
+    ]);
   const cycles = dbCycles.map(serializeCycle);
   const { active, selected, bounds } = pickPeriod(cycles, id, today);
   const nextCycleStart = !bounds.end
@@ -429,7 +544,9 @@ export async function overviewFor(
         .map((c) => c.startDate!)
         .sort()[0] ?? null
     : null;
-  const [facts, recent] = await Promise.all([
+  const overdueFrom = addDays(bounds.start, -90);
+  const overdueTo = addDays(bounds.start, -1);
+  const [facts, recent, overdueApplied] = await Promise.all([
     periodFacts(tx, userId, selected, bounds, today, plans, nextCycleStart),
     tx.transaction.findMany({
       where: {
@@ -439,19 +556,46 @@ export async function overviewFor(
       orderBy: [{ postedOn: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       take: 8,
     }),
+    tx.transaction.findMany({
+      where: {
+        userId,
+        kind: "commitment",
+        dueDate: entryDateRange(overdueFrom, overdueTo),
+      },
+      select: { sourceType: true, sourceId: true, dueDate: true, kind: true },
+    }),
   ]);
+  const overdueOccurrences = agendaForPeriod(
+    plans,
+    overdueFrom,
+    overdueTo,
+    overdueApplied.map((p) => ({
+      ...p,
+      kind: "commitment",
+      dueDate: p.dueDate ? dateColumn(p.dueDate) : null,
+    })),
+  ).filter((o) => !o.paid && o.dueDate < today);
   return {
     ownerId: userId,
     currency: user.currency,
     currencyLocked: !!user.currencyLockedAt,
     currencyConfirmed: Boolean(user.currencyConfirmedAt),
+    discreetMode: user.discreetMode,
+    preferredAddMode:
+      user.preferredAddMode === "manual" ? ("manual" as const) : ("voice" as const),
     cycles,
     activeCycle: active,
     selectedCycle: selected,
     categories: dbCats.map(serializeCategory),
     goals: dbGoals.map(serializeGoal),
+    wallets: dbWallets.map(serializeWallet),
+    debts: dbDebts.map(serializeDebt),
+    reminderPreference: dbReminderPref
+      ? serializeReminderPreference(dbReminderPref)
+      : null,
     ...plans,
     ...facts,
+    overdueOccurrences,
     recent: recent.map(serializeTransaction),
   };
 }
@@ -474,33 +618,105 @@ export async function readReport(userId: string) {
     { isolationLevel: "RepeatableRead", timeout: 15000 },
   );
 }
-function cursorAfter(cursor: string): Prisma.TransactionWhereInput {
+type LedgerSort = NonNullable<LedgerQuery["sort"]>;
+
+function isCursorDateAndId(
+  dayValue: unknown,
+  stampValue: unknown,
+  idValue: unknown,
+): boolean {
+  return (
+    typeof dayValue === "string" &&
+    validDay(dayValue) &&
+    typeof stampValue === "string" &&
+    !isNaN(Date.parse(stampValue)) &&
+    typeof idValue === "string" &&
+    idValue.length > 0
+  );
+}
+
+function cursorAfter(
+  cursor: string,
+  sort: LedgerSort = "newest",
+): Prisma.TransactionWhereInput {
   let value: unknown;
   try {
     value = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
   } catch {
     throw new LedgerError("Invalid cursor");
   }
+  if (!Array.isArray(value)) throw new LedgerError("Invalid cursor");
+  if (sort === "newest") {
+    const tuple =
+      value.length === 3
+        ? value
+        : value.length === 4 && value[0] === "newest"
+          ? value.slice(1)
+          : null;
+    if (!tuple || !isCursorDateAndId(tuple[0], tuple[1], tuple[2]))
+      throw new LedgerError("Invalid cursor");
+    const day = sqlDay(tuple[0] as string),
+      stamp = new Date(tuple[1] as string),
+      id = tuple[2] as string;
+    return {
+      OR: [
+        { postedOn: { lt: day } },
+        { postedOn: day, createdAt: { lt: stamp } },
+        { postedOn: day, createdAt: stamp, id: { lt: id } },
+      ],
+    };
+  }
+  if (sort === "oldest") {
+    if (
+      value.length !== 4 ||
+      value[0] !== "oldest" ||
+      !isCursorDateAndId(value[1], value[2], value[3])
+    )
+      throw new LedgerError("Invalid cursor");
+    const day = sqlDay(value[1] as string),
+      stamp = new Date(value[2] as string),
+      id = value[3] as string;
+    return {
+      OR: [
+        { postedOn: { gt: day } },
+        { postedOn: day, createdAt: { gt: stamp } },
+        { postedOn: day, createdAt: stamp, id: { gt: id } },
+      ],
+    };
+  }
   if (
-    !Array.isArray(value) ||
-    value.length !== 3 ||
-    typeof value[0] !== "string" ||
-    !validDay(value[0]) ||
-    typeof value[2] !== "string" ||
-    typeof value[1] !== "string" ||
-    isNaN(Date.parse(value[1]))
+    value.length !== 5 ||
+    value[0] !== sort ||
+    typeof value[1] !== "number" ||
+    !Number.isFinite(value[1]) ||
+    value[1] < 0 ||
+    !isCursorDateAndId(value[2], value[3], value[4])
   )
     throw new LedgerError("Invalid cursor");
-  const day = sqlDay(value[0]),
-    stamp = new Date(value[1]),
-    id = value[2];
+  const amount = value[1],
+    day = sqlDay(value[2] as string),
+    stamp = new Date(value[3] as string),
+    id = value[4] as string;
   return {
     OR: [
-      { postedOn: { lt: day } },
-      { postedOn: day, createdAt: { lt: stamp } },
-      { postedOn: day, createdAt: stamp, id: { lt: id } },
+      { amount: sort === "highest" ? { lt: amount } : { gt: amount } },
+      { amount, postedOn: { lt: day } },
+      { amount, postedOn: day, createdAt: { lt: stamp } },
+      { amount, postedOn: day, createdAt: stamp, id: { lt: id } },
     ],
   };
+}
+function parseSearchAmount(search: string): number | null {
+  const normalized = search
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/٫/g, ".")
+    .replace(/[,٬\s]/g, "");
+  if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
+  const amount = Number(normalized);
+  return Number.isFinite(amount) && amount > 0 && amount <= 999999999999.99
+    ? amount
+    : null;
 }
 export async function ledgerWhere(
   tx: Db,
@@ -523,6 +739,19 @@ export async function ledgerWhere(
   }
   if (from && to && from > to)
     throw new LedgerError("End date precedes start date");
+  const search = query.search?.trim();
+  const searchOr: Prisma.TransactionWhereInput[] = [];
+  if (search) {
+    searchOr.push(
+      { description: { contains: search, mode: "insensitive" } },
+      { category: { contains: search, mode: "insensitive" } },
+    );
+    const matchedCategories = matchingCategoriesForSearch(search);
+    if (matchedCategories.length)
+      searchOr.push({ category: { in: matchedCategories } });
+    const searchAmount = parseSearchAmount(search);
+    if (searchAmount !== null) searchOr.push({ amount: searchAmount });
+  }
   return {
     userId,
     ...(from || to
@@ -535,14 +764,7 @@ export async function ledgerWhere(
       : {}),
     ...(query.kind ? { kind: query.kind } : {}),
     ...(query.category ? { category: query.category } : {}),
-    ...(query.search
-      ? {
-          OR: [
-            { description: { contains: query.search, mode: "insensitive" } },
-            { category: { contains: query.search, mode: "insensitive" } },
-          ],
-        }
-      : {}),
+    ...(searchOr.length ? { OR: searchOr } : {}),
   };
 }
 export async function readLedger(
@@ -550,18 +772,35 @@ export async function readLedger(
   input: LedgerQuery,
 ): Promise<LedgerPage> {
   const q = ledgerQuerySchema.parse(input);
+  const sort: LedgerSort = q.sort ?? "newest";
+  const orderBy: Prisma.TransactionOrderByWithRelationInput[] =
+    sort === "oldest"
+      ? [{ postedOn: "asc" }, { createdAt: "asc" }, { id: "asc" }]
+      : sort === "highest"
+        ? [
+            { amount: "desc" },
+            { postedOn: "desc" },
+            { createdAt: "desc" },
+            { id: "desc" },
+          ]
+        : sort === "lowest"
+          ? [
+              { amount: "asc" },
+              { postedOn: "desc" },
+              { createdAt: "desc" },
+              { id: "desc" },
+            ]
+          : [{ postedOn: "desc" }, { createdAt: "desc" }, { id: "desc" }];
   return prisma.$transaction(
     async (tx) => {
       const where = await ledgerWhere(tx, userId, q);
       const limit = q.limit ?? 40;
       const [rows, grouped] = await Promise.all([
         tx.transaction.findMany({
-          where: { AND: [where, ...(q.cursor ? [cursorAfter(q.cursor)] : [])] },
-          orderBy: [
-            { postedOn: "desc" },
-            { createdAt: "desc" },
-            { id: "desc" },
-          ],
+          where: {
+            AND: [where, ...(q.cursor ? [cursorAfter(q.cursor, sort)] : [])],
+          },
+          orderBy,
           take: limit + 1,
         }),
         tx.transaction.groupBy({
@@ -575,34 +814,48 @@ export async function readLedger(
       let spentCents = 0;
       let receiptsCents = 0;
       let transfersCents = 0;
+      let refundsCents = 0;
+      let walletTransfersCents = 0;
       for (const g of grouped) {
         totalCount += g._count.id;
         const sumCents = Math.round(Number(g._sum.amount ?? 0) * 100);
         if (g.kind === "receipt") receiptsCents += sumCents;
         else if (g.kind === "transfer") transfersCents += sumCents;
+        else if (g.kind === "refund") refundsCents += sumCents;
+        else if (g.kind === "wallet_transfer") walletTransfersCents += sumCents;
         else spentCents += sumCents;
       }
       const totalsByKind = {
-        spent: spentCents / 100,
+        spent: (spentCents - refundsCents) / 100,
         receipts: receiptsCents / 100,
         transfers: transfersCents / 100,
+        refunds: refundsCents / 100,
       };
       const totalAmount =
         q.kind === "receipt"
           ? totalsByKind.receipts
           : q.kind === "transfer"
             ? totalsByKind.transfers
-            : totalsByKind.spent;
+            : q.kind === "refund"
+              ? totalsByKind.refunds
+              : q.kind === "wallet_transfer"
+                ? walletTransfersCents / 100
+                : totalsByKind.spent;
       const items = rows.slice(0, limit).map(serializeTransaction);
       const last = items[items.length - 1];
+      const cursorPayload =
+        rows.length > limit && last
+          ? sort === "newest"
+            ? [last.date, last.createdAt, last.id]
+            : sort === "oldest"
+              ? ["oldest", last.date, last.createdAt, last.id]
+              : [sort, last.amount, last.date, last.createdAt, last.id]
+          : null;
       return {
         items,
-        nextCursor:
-          rows.length > limit
-            ? Buffer.from(
-                JSON.stringify([last.date, last.createdAt, last.id]),
-              ).toString("base64url")
-            : null,
+        nextCursor: cursorPayload
+          ? Buffer.from(JSON.stringify(cursorPayload)).toString("base64url")
+          : null,
         totalCount,
         totalAmount,
         totalsByKind,

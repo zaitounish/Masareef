@@ -74,9 +74,10 @@ test(
               deliver("one"),
             ]);
             assert.equal(retry.id, one.id);
+            // 20261129000000_readiness_indexes locks currency on BankDeviceToken/BankAlert insert
             assert.equal(
               (await ledger.getFinanceOverview()).currencyLocked,
-              false,
+              true,
             );
             const two = await deliver("two");
             assert.notEqual(one.id, two.id);

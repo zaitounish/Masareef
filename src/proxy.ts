@@ -34,6 +34,13 @@ export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   // This exact endpoint authenticates its own intake-only device token.
   if (pathname === "/api/bank-alerts" && request.method === "POST") return NextResponse.next();
+  // Cron reminders endpoint verifies CRON_SECRET via Bearer token itself.
+  if (
+    pathname === "/api/cron/reminders" &&
+    (request.method === "GET" || request.method === "POST")
+  ) {
+    return NextResponse.next();
+  }
 
   // Allow public paths without checking auth
   if (isPublicPath(pathname)) {

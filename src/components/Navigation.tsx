@@ -39,7 +39,11 @@ export function Navigation({ children }: { children: ReactNode }) {
   const path = usePathname();
   const { isRTL: ar } = useTranslation();
   const { data: session } = useSession();
-  const { overview, mutate, userId, revision } = useStore();
+  const { overview, mutate, userId, revision, discreetMode, setDiscreetMode } =
+    useStore();
+  const toggleDiscreet = () => {
+    void setDiscreetMode(!discreetMode).catch(() => {});
+  };
   const [confirmingCurrency, setConfirmingCurrency] = useState(false);
   const [currencyError, setCurrencyError] = useState("");
   const isAuth = path?.startsWith("/auth") || path === "/offline";
@@ -100,13 +104,9 @@ export function Navigation({ children }: { children: ReactNode }) {
 
   if (isAuth) return children;
 
-  const navLink = (item: (typeof items)[number], mobile = false) => {
+  const navLink = (item: (typeof items)[number]) => {
     const active =
-      item.href === path ||
-      (isPending && item.href === pending.href) ||
-      (mobile &&
-        (path === report.href || isPending) &&
-        item.href === "/history");
+      item.href === path || (isPending && item.href === pending.href);
     return (
       <Link
         key={item.href}
@@ -147,6 +147,27 @@ export function Navigation({ children }: { children: ReactNode }) {
           {navLink(items[3])}
           {navLink(report)}
         </nav>
+        {userId && (
+          <button
+            type="button"
+            className={"nav-link rail-discreet" + (discreetMode ? " selected" : "")}
+            aria-pressed={discreetMode}
+            onClick={toggleDiscreet}
+          >
+            <span className="nav-icon">
+              <Icon name={discreetMode ? "eyeOff" : "eye"} />
+            </span>
+            <span>
+              {discreetMode
+                ? ar
+                  ? "إظهار المبالغ"
+                  : "Show amounts"
+                : ar
+                  ? "إخفاء المبالغ"
+                  : "Hide amounts"}
+            </span>
+          </button>
+        )}
         <Link
           href="/settings"
           className={"rail-account" + (path === "/settings" ? " selected" : "")}
@@ -179,15 +200,47 @@ export function Navigation({ children }: { children: ReactNode }) {
           <Link href="/">
             <Brand small />
           </Link>
-          <Link
-            className="mobile-pending"
-            href="/pending"
-            aria-current={isPending ? "page" : undefined}
-          >
-            <Icon name="inbox" size={18} />
-            {ar ? pending.ar : pending.en}
-            {countLabel}
-          </Link>
+          <div className="row" style={{ gap: "0.25rem", flexWrap: "nowrap" }}>
+            {userId && (
+              <button
+                type="button"
+                className={
+                  "mobile-pending mobile-discreet" +
+                  (discreetMode ? " selected" : "")
+                }
+                aria-pressed={discreetMode}
+                aria-label={
+                  discreetMode
+                    ? ar
+                      ? "إظهار الأرصدة"
+                      : "Show balances"
+                    : ar
+                      ? "إخفاء الأرصدة"
+                      : "Hide balances"
+                }
+                onClick={toggleDiscreet}
+              >
+                <Icon name={discreetMode ? "eyeOff" : "eye"} size={18} />
+              </button>
+            )}
+            <Link
+              className="mobile-pending"
+              href={report.href}
+              aria-current={path === report.href ? "page" : undefined}
+            >
+              <Icon name={report.icon} size={18} />
+              <span>{ar ? report.ar : report.en}</span>
+            </Link>
+            <Link
+              className="mobile-pending"
+              href="/pending"
+              aria-current={isPending ? "page" : undefined}
+            >
+              <Icon name="inbox" size={18} />
+              <span>{ar ? pending.ar : pending.en}</span>
+              {countLabel}
+            </Link>
+          </div>
         </div>
         <div id="main-content" tabIndex={-1}>
           {overview &&
@@ -258,7 +311,7 @@ export function Navigation({ children }: { children: ReactNode }) {
         className="bottom-nav"
         aria-label={ar ? "التنقل الرئيسي" : "Main navigation"}
       >
-        {items.map((item) => navLink(item, true))}
+        {items.map((item) => navLink(item))}
       </nav>
     </div>
   );

@@ -1,10 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getFinanceOverview } from "@/lib/actions";
+import {
+  deleteTransaction,
+  getFinanceOverview,
+  listLedger,
+} from "@/lib/actions";
 import { cairoDate } from "@/lib/finance";
+import { localizeError } from "@/lib/i18n/error-messages";
+import { useTranslation } from "@/lib/i18n/context";
 import { useStore } from "@/lib/store";
-import type { Occurrence } from "@/lib/types";
+import type { Occurrence, Transaction } from "@/lib/types";
 import { useWords } from "@/components/LedgerForm";
 import { Money } from "@/components/ui/Daftar";
 
@@ -14,6 +20,7 @@ type MonthResult = {
   entries: Occurrence[] | null;
   reserved?: number;
 };
+
 export function PaymentSchedule({
   onPay,
   dateLabel,
@@ -21,12 +28,19 @@ export function PaymentSchedule({
   onPay: (item: Occurrence) => void;
   dateLabel: (value: string) => string;
 }) {
-  const { overview, revision, userId } = useStore();
+  const { overview, revision, userId, mutate } = useStore();
+  const { isRTL: ar } = useTranslation();
   const w = useWords();
   const [month, setMonth] = useState("");
   const [reload, setReload] = useState(0);
   const [result, setResult] = useState<MonthResult | null>(null);
+  const [paidTxMap, setPaidTxMap] = useState<Map<string, Transaction>>(
+    new Map(),
+  );
+  const [undoingId, setUndoingId] = useState<string | null>(null);
+  const [undoError, setUndoError] = useState("");
   const validMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(month);
+
   useEffect(() => {
     if (!validMonth || !userId) return;
     let live = true;
@@ -49,6 +63,29 @@ export function PaymentSchedule({
       live = false;
     };
   }, [month, validMonth, userId, revision, reload]);
+
+  useEffect(() => {
+    if (!userId) return;
+    let live = true;
+    listLedger({ kind: "commitment", limit: 200 }, userId)
+      .then((page) => {
+        if (!live) return;
+        const map = new Map<string, Transaction>();
+        for (const tx of page.items) {
+          if (tx.sourceType && tx.sourceId && tx.dueDate) {
+            map.set(`${tx.sourceType}|${tx.sourceId}|${tx.dueDate}`, tx);
+          }
+        }
+        setPaidTxMap(map);
+      })
+      .catch(() => {
+        /* Paid transactions can still be undone from History if needed. */
+      });
+    return () => {
+      live = false;
+    };
+  }, [userId, revision]);
+
   if (!overview) return null;
   const current =
     result?.month === month && result.version === revision ? result : null;
@@ -62,6 +99,8 @@ export function PaymentSchedule({
     : month
       ? undefined
       : overview.totals.reserved;
+  const today = cairoDate();
+
   return (
     <>
       {reserved !== undefined && (
@@ -84,11 +123,20 @@ export function PaymentSchedule({
           />
         </label>
         {month && (
-          <button className="text-action" onClick={() => setMonth("")}>
+          <button
+            type="button"
+            className="text-action"
+            onClick={() => setMonth("")}
+          >
             {w("Back to current period", "ارجع للفترة الحالية")}
           </button>
         )}
       </div>
+      {undoError && (
+        <p className="notice" role="alert">
+          {undoError}
+        </p>
+      )}
       {!items ? (
         <p className="section-note" role="status">
           {current
@@ -96,6 +144,7 @@ export function PaymentSchedule({
             : w("Loading payments…", "بنحمّل الدفعات…")}{" "}
           {current && (
             <button
+              type="button"
               className="text-action"
               onClick={() => {
                 setResult(null);
@@ -108,45 +157,82 @@ export function PaymentSchedule({
         </p>
       ) : items.length ? (
         <ul className="account-list">
-          {items.map((o) => (
-            <li
-              key={[o.kind, o.commitmentId, o.dueDate].join("/")}
-              className="account-line"
-            >
-              <div>
-                <strong>
-                  <bdi>{o.name}</bdi>
-                </strong>
-                <small className="row">
-                  <span>{dateLabel(o.dueDate)}</span>
-                  <span
-                    className={
-                      "badge " +
-                      (o.paid
-                        ? "badge-good"
-                        : o.dueDate < cairoDate()
-                          ? "badge-danger"
-                          : "badge-muted")
-                    }
-                  >
-                    {o.paid
-                      ? w("Paid", "مدفوع")
-                      : o.dueDate < cairoDate()
-                        ? w("Overdue", "متأخر")
-                        : w("Upcoming", "قريب")}
-                  </span>
-                </small>
-              </div>
-              <div className="line-actions">
-                <Money amount={o.amount} currency={overview.currency} />
-                {!o.paid && (
-                  <button className="btn btn-subtle" onClick={() => onPay(o)}>
-                    {w("Pay", "ادفع")}
-                  </button>
-                )}
-              </div>
-            </li>
-          ))}
+          {items.map((o) => {
+            const paidTx = o.paid
+              ? paidTxMap.get(`${o.kind}|${o.commitmentId}|${o.dueDate}`)
+              : undefined;
+            return (
+              <li
+                key={[o.kind, o.commitmentId, o.dueDate].join("/")}
+                className="account-line"
+              >
+                <div>
+                  <strong>
+                    <bdi>{o.name}</bdi>
+                  </strong>
+                  <small className="row">
+                    <span>{dateLabel(o.dueDate)}</span>
+                    <span
+                      className={
+                        "badge " +
+                        (o.paid
+                          ? "badge-good"
+                          : o.dueDate < today
+                            ? "badge-danger"
+                            : "badge-muted")
+                      }
+                    >
+                      {o.paid
+                        ? w("Paid", "مدفوع")
+                        : o.dueDate < today
+                          ? w("Overdue", "متأخر")
+                          : w("Upcoming", "قريب")}
+                    </span>
+                  </small>
+                </div>
+                <div className="line-actions">
+                  <Money
+                    amount={paidTx ? paidTx.amount : o.amount}
+                    currency={overview.currency}
+                  />
+                  {!o.paid ? (
+                    <button
+                      type="button"
+                      className="btn btn-subtle"
+                      onClick={() => onPay(o)}
+                    >
+                      {w("Pay", "ادفع")}
+                    </button>
+                  ) : (
+                    paidTx && (
+                      <button
+                        type="button"
+                        className="text-action"
+                        disabled={undoingId === paidTx.id}
+                        onClick={async () => {
+                          setUndoError("");
+                          setUndoingId(paidTx.id);
+                          try {
+                            await mutate((ledger) =>
+                              deleteTransaction(paidTx.id, ledger),
+                            );
+                          } catch (err) {
+                            setUndoError(localizeError(err, ar));
+                          } finally {
+                            setUndoingId(null);
+                          }
+                        }}
+                      >
+                        {undoingId === paidTx.id
+                          ? w("Undoing…", "بنلغي…")
+                          : w("Undo", "تراجع")}
+                      </button>
+                    )
+                  )}
+                </div>
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <p className="muted">

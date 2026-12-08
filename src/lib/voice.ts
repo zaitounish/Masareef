@@ -6,6 +6,7 @@ export type VoiceItem = {
   Category: string;
   Date: string;
   DateNeedsReview?: true;
+  Kind?: "expense" | "receipt" | "refund";
 };
 
 export function geminiEndpoint() {
@@ -161,6 +162,13 @@ export function normalizeVoiceDraft(
     const category = r.Category ?? r.category;
     const suppliedDate = Object.hasOwn(r, "Date") ? r.Date : r.date;
     const date = civilDate.safeParse(suppliedDate);
+    const rawKind = r.Kind ?? r.kind;
+    let kind: "receipt" | "refund" | undefined;
+    if (typeof rawKind === "string") {
+      const lowered = rawKind.trim().toLowerCase();
+      if (lowered === "receipt" || lowered === "income") kind = "receipt";
+      else if (lowered === "refund") kind = "refund";
+    }
     items.push({
       Amount: amount.success ? amount.data : null,
       Description: (typeof description === "string" && description.trim()
@@ -171,6 +179,7 @@ export function normalizeVoiceDraft(
       Date: date.success ? date.data : today,
       ...(suppliedDate !== undefined &&
         !date.success && { DateNeedsReview: true as const }),
+      ...(kind ? { Kind: kind } : {}),
     });
   }
   if (!items.length) return null;
@@ -186,26 +195,47 @@ export function normalizeVoiceDraft(
   };
 }
 
-export async function providerJson(url: string, request: RequestInit) {
+export type ProviderResponse = {
+  ok: boolean;
+  status: number;
+  data: unknown;
+};
+
+export async function providerJsonDetailed(
+  url: string,
+  request: RequestInit,
+): Promise<ProviderResponse> {
   try {
     const response = await fetch(url, {
       ...request,
       cache: "no-store",
       signal: AbortSignal.timeout(15_000),
     });
-    if (response.ok) return await response.json();
+    if (response.ok) {
+      return {
+        ok: true,
+        status: response.status,
+        data: await response.json().catch(() => null),
+      };
+    }
     console.error("[voice-provider]", {
       host: new URL(url).host,
       status: response.status,
     });
+    return { ok: false, status: response.status, data: null };
   } catch (err) {
     console.error("[voice-provider]", {
       host: new URL(url).host,
       error: err instanceof Error ? err.name : "unknown",
     });
     // Timeouts, network failures and malformed responses can use the backup provider.
+    return { ok: false, status: 0, data: null };
   }
-  return null;
+}
+
+export async function providerJson(url: string, request: RequestInit) {
+  const result = await providerJsonDetailed(url, request);
+  return result.ok ? result.data : null;
 }
 
 export function voiceError(status: number, code: string, error: string) {

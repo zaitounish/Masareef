@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { test, expect, type Page } from "@playwright/test";
 import { testMailbox } from "./mailbox";
 
@@ -491,7 +492,7 @@ test("one account can review distinct formats across banks and replay a phone al
     await page.getByRole("button", { name: "Preview match" }).click();
     await expect(
       page.getByRole("status").filter({ hasText: "Matched" }),
-    ).toContainText(order === "dmy" ? "2026-11-04" : "2026-04-11");
+    ).toContainText(order === "dmy" ? "4 Nov 2026" : "11 Apr 2026");
     await page.getByRole("button", { name: "Save format" }).click();
     await expect(
       page.locator(".format-list").getByText(name, { exact: true }),
@@ -600,4 +601,213 @@ test("one account can review distinct formats across banks and replay a phone al
   } finally {
     await phone.dispose();
   }
+});
+
+test.describe("Phase 1 upgrades", () => {
+  test("dashboard supports editing recent entries, 1-tap commitment payment, days left, spent today, receipts, and pace status", async ({
+    page,
+    baseURL,
+  }) => {
+    const todayDmy = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Africa/Cairo",
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    }).format(new Date());
+
+    await login(page, baseURL!, account(), "/commitments");
+    await page
+      .getByRole("button", { name: "Set up budget", exact: true })
+      .click();
+    let modal = page.getByRole("dialog");
+    await modal.getByLabel("Income received").fill("3000");
+    await modal.getByLabel("Monthly spending budget").fill("1500");
+    await modal.getByRole("button", { name: "Save budget" }).click();
+    await expect(modal).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Add a commitment" }).click();
+    modal = page.getByRole("dialog");
+    await modal.getByLabel("Name", { exact: true }).fill("Water bill");
+    await modal.getByLabel("Payment amount").fill("200");
+    await modal.getByRole("button", { name: "Save schedule" }).click();
+    await expect(modal).toHaveCount(0);
+
+    await page.goto("/add");
+    await page.getByRole("button", { name: "Type", exact: true }).click();
+    await page.getByLabel(/Amount/i).first().fill("50");
+    await page.getByLabel(/Description/i).first().fill("Morning coffee");
+    await page.getByLabel(/Category/i).first().selectOption("Food");
+    await page.getByRole("button", { name: "Save expense", exact: true }).click();
+    await expect(
+      page.getByText("Saved to your ledger.", { exact: false }),
+    ).toBeVisible();
+
+    await page.goto("/pending");
+    await page.getByRole("button", { name: "Paste bank SMS" }).click();
+    modal = page.getByRole("dialog");
+    await modal
+      .getByLabel("Message text")
+      .fill(`Your account was credited with EGP 250.00 from Bonus on ${todayDmy}.`);
+    await modal.getByRole("button", { name: "Add to Pending" }).click();
+    await modal.getByRole("button", { name: "Approve and record" }).click();
+    await expect(modal).toHaveCount(0);
+
+    await page.goto("/");
+    await expect(page.locator(".days-pill")).toHaveText(/\d+ days? left/i);
+    await expect(page.locator(".receipts-badge")).toContainText("250");
+    await expect(page.locator(".balance-foot")).toContainText("Spent today");
+    await expect(page.locator(".balance-foot")).toContainText("50");
+    await expect(page.locator(".pace-status")).toHaveText(
+      /Ahead of budget by|Behind pace by|Right on track/,
+    );
+
+    await page.getByRole("button", { name: "Edit Morning coffee" }).click();
+    modal = page.getByRole("dialog");
+    await modal.getByLabel(/Description/i).fill("Morning espresso");
+    await modal.getByLabel(/^Amount\b/i).fill("75");
+    await modal.getByRole("button", { name: "Save changes" }).click();
+    await expect(modal).toHaveCount(0);
+    await expect(page.getByText("Morning espresso")).toBeVisible();
+    await expect(page.locator(".balance-foot")).toContainText("75");
+
+    const dueRow = page.locator(".due-row").filter({ hasText: "Water bill" });
+    await expect(dueRow).toHaveCount(1);
+    await dueRow.getByRole("button", { name: "Pay", exact: true }).click();
+    modal = page.getByRole("dialog");
+    await modal
+      .getByRole("button", { name: "Confirm payment", exact: true })
+      .click();
+    await expect(modal).toHaveCount(0);
+    await expect(
+      page.getByText("No unpaid commitments for this period."),
+    ).toBeVisible();
+  });
+
+  test("history supports live search, clear, sort, custom date filter, daily subtotals, and filtered CSV export", async ({
+    page,
+    baseURL,
+  }) => {
+    await login(page, baseURL!, account(), "/history");
+    for (const item of [
+      {
+        date: "2026-11-10",
+        amount: 100,
+        description: "Alpha lunch",
+        category: "Food",
+      },
+      {
+        date: "2026-11-15",
+        amount: 25,
+        description: "Beta taxi",
+        category: "Transportation",
+      },
+      {
+        date: "2026-11-20",
+        amount: 200,
+        description: "Gamma snack",
+        category: "Food",
+      },
+    ]) {
+      const res = await page.request.post("/api/transactions", { data: item });
+      expect(res.ok()).toBe(true);
+    }
+
+    await page.reload();
+    await expect(page.getByText("Alpha lunch")).toBeVisible();
+    await expect(page.locator(".day-subtotal")).toHaveCount(3);
+
+    await page.locator("#ledger-search").fill("Beta");
+    await expect(page.getByText("Beta taxi")).toBeVisible();
+    await expect(page.getByText("Alpha lunch")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Clear search", exact: true }).click();
+    await expect(page.getByText("Alpha lunch")).toBeVisible();
+    await expect(page.getByText("Gamma snack")).toBeVisible();
+
+    await page.getByLabel("Sort by").selectOption("highest");
+    await expect(page.locator(".entries .entry-row strong").first()).toHaveText(
+      "Gamma snack",
+    );
+    await page.getByLabel("Sort by").selectOption("lowest");
+    await expect(page.locator(".entries .entry-row strong").first()).toHaveText(
+      "Beta taxi",
+    );
+
+    await page.getByLabel("From date").fill("2026-11-12");
+    await expect(page).toHaveURL(/from=2026-11-12/);
+    await page.getByLabel("To date").fill("2026-11-18");
+    await expect(page).toHaveURL(/to=2026-11-18/);
+    await expect(page).toHaveURL(/from=2026-11-12/);
+    await expect(page.getByText("Beta taxi")).toBeVisible();
+    await expect(page.getByText("Alpha lunch")).toHaveCount(0);
+    await expect(page.getByText("Gamma snack")).toHaveCount(0);
+
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Export CSV" }).click(),
+    ]);
+    const csvPath = await download.path();
+    const csv = await readFile(csvPath!, "utf8");
+    expect(csv).toContain("Signed Amount");
+    expect(csv).toContain("Beta taxi");
+    expect(csv).toContain("-25.00");
+    expect(csv).not.toContain("Alpha lunch");
+    expect(csv).not.toContain("Gamma snack");
+
+    await page.getByRole("button", { name: "Clear filters" }).click();
+    await expect(page.getByText("Alpha lunch")).toBeVisible();
+    await expect(page.getByText("Beta taxi")).toBeVisible();
+    await expect(page.getByText("Gamma snack")).toBeVisible();
+  });
+
+  test("reports display avg monthly spend, MoM delta, SVG monthly bar chart, and year filter", async ({
+    page,
+    baseURL,
+  }) => {
+    await login(page, baseURL!, account(), "/master-sheet");
+    for (const item of [
+      {
+        date: "2025-10-10",
+        amount: 100,
+        description: "Old bus",
+        category: "Transportation",
+      },
+      {
+        date: "2026-10-10",
+        amount: 100,
+        description: "Oct food",
+        category: "Food",
+      },
+      {
+        date: "2026-11-10",
+        amount: 150,
+        description: "Nov food",
+        category: "Food",
+      },
+    ]) {
+      const res = await page.request.post("/api/transactions", { data: item });
+      expect(res.ok()).toBe(true);
+    }
+
+    await page.reload();
+    await expect(page.getByText("Avg monthly spend")).toBeVisible();
+    await expect(page.locator("svg.bar-chart-svg")).toBeVisible();
+
+    const novRow = page
+      .locator("table.period-table tbody tr")
+      .filter({ hasText: "November 2026" });
+    await expect(novRow).toContainText("+50%");
+
+    await page.getByLabel("Filter by year").selectOption("2025");
+    await expect(page.locator("table.period-table tbody tr")).toHaveCount(1);
+    await expect(page.locator("table.period-table tbody tr")).toContainText(
+      "October 2025",
+    );
+
+    await page.getByLabel("Filter by year").selectOption("");
+    const tbody = page.locator("table.period-table tbody");
+    await expect(tbody).toContainText("November 2026");
+    await expect(tbody).toContainText("October 2026");
+    await expect(tbody).toContainText("October 2025");
+  });
 });

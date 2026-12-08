@@ -4,6 +4,7 @@ import { prisma } from "./prisma";
 import { normalizeBankSender } from "./bank-device-auth";
 import { isBankCurrency, validateBankPattern } from "./bank-format-parser";
 import { LedgerError, ledgerWrite } from "./finance-db";
+import { categorySchema } from "./validation";
 import type { BankFormatInput, BankFormatView } from "./bank-format-types";
 import type { LedgerContext } from "./types";
 
@@ -30,6 +31,9 @@ const format = z
         (value) => value === null || isBankCurrency(value),
         "Enter a valid currency code",
       ),
+    defaultCategory: categorySchema.shape.name
+      .nullish()
+      .transform((value) => value ?? null),
     dateOrder: z.enum(["auto", "dmy", "mdy", "ymd"]).default("auto"),
   })
   .strict();
@@ -49,6 +53,7 @@ function view(row: BankMessageFormat): BankFormatView {
     direction: row.direction as BankFormatView["direction"],
     dateOrder: row.dateOrder as BankFormatView["dateOrder"],
     currency: row.currency,
+    defaultCategory: row.defaultCategory ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -128,6 +133,7 @@ export async function saveBankFormat(
       matchingName.name === data.name &&
       matchingName.pattern === data.pattern &&
       matchingName.currency === data.currency &&
+      matchingName.defaultCategory === data.defaultCategory &&
       matchingName.direction === data.direction &&
       matchingName.dateOrder === data.dateOrder;
     if (matchingName && (!previous || matchingName.id === previous.id) && same)

@@ -3,9 +3,14 @@
 import Link from "next/link";
 import { useRef, useState, type FormEvent } from "react";
 import { approveBankMessage, denyBankMessage } from "@/lib/bank-pending";
-import type { BankAlertView, BankReview } from "@/lib/bank-types";
+import type {
+  BankAlertView,
+  BankReview,
+  BankReviewDirection,
+} from "@/lib/bank-types";
 import { useStore } from "@/lib/store";
 import { useTranslation } from "@/lib/i18n/context";
+import { localizeError } from "@/lib/i18n/error-messages";
 import { useWords } from "@/components/LedgerForm";
 import {
   categoryLabel,
@@ -31,8 +36,25 @@ export function PendingReview({
   const { overview, mutate } = useStore();
   const foreign = Boolean(alert.currency && alert.currency !== currency);
   const changedUnit = overview?.currency !== currency;
-  const [direction, setDirection] = useState(alert.direction ?? "");
-  const [category, setCategory] = useState("");
+  const activeCategories =
+    overview?.categories.filter((c) => !c.archived) ?? [];
+  const activeWallets =
+    overview?.wallets?.filter((w) => !w.archived) ?? [];
+  const defaultWalletId =
+    activeWallets.find((w) => w.isDefault)?.id ?? "";
+  const hasSuggestedCategory = Boolean(
+    alert.suggestedCategory &&
+      activeCategories.some((c) => c.name === alert.suggestedCategory),
+  );
+  const [direction, setDirection] = useState<BankReviewDirection | "">(
+    alert.direction ?? "",
+  );
+  const [category, setCategory] = useState(
+    hasSuggestedCategory ? (alert.suggestedCategory ?? "") : "",
+  );
+  const [walletId, setWalletId] = useState(defaultWalletId);
+  const [fromWalletId, setFromWalletId] = useState(activeWallets[0]?.id ?? "");
+  const [toWalletId, setToWalletId] = useState(activeWallets[1]?.id ?? "");
   const [commitmentKey, setCommitmentKey] = useState("");
   const [confirmDeny, setConfirmDeny] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -55,16 +77,14 @@ export function PendingReview({
     try {
       onDecided(await action(), intended);
     } catch (err) {
+      const fallback = w(
+        "We couldn’t confirm the decision. Retry here, or close and refresh Pending to check its status.",
+        "مقدرناش نأكد القرار. جرّب تاني، أو اقفل وحدّث قائمة المراجعة عشان تتأكد من الحالة.",
+      );
       setError(
-        err instanceof Error &&
-          /already been paid|no longer open|available category|settled amount|ledger currency/i.test(
-            err.message,
-          )
-          ? err.message
-          : w(
-              "We couldn’t confirm the decision. Retry here, or close and refresh Pending to check its status.",
-              "مقدرناش نأكد القرار. جرّب تاني، أو اقفل وحدّث قائمة المراجعة عشان تتأكد من الحالة.",
-            ),
+        err instanceof Error
+          ? localizeError(err, ar, fallback)
+          : fallback,
       );
     } finally {
       locked.current = false;
@@ -77,26 +97,41 @@ export function PendingReview({
     if (
       confirmDeny ||
       !overview ||
-      (direction !== "expense" && direction !== "income")
+      (direction !== "expense" &&
+        direction !== "income" &&
+        direction !== "refund" &&
+        direction !== "wallet_transfer")
     )
       return;
     const values = new FormData(event.currentTarget);
     const description = String(values.get("description") || "").trim();
     const chosenCategory = String(values.get("category") || category || "");
     const amount = Number(values.get("amount"));
+    const isWalletTransfer = direction === "wallet_transfer";
+    const needsCategory = direction === "expense" || direction === "refund";
     if (
       !description ||
       !Number.isFinite(amount) ||
       amount <= 0 ||
-      (direction === "expense" &&
-        !overview.categories.some(
-          (c) => !c.archived && c.name === chosenCategory,
-        ))
+      (needsCategory &&
+        !activeCategories.some((c) => c.name === chosenCategory))
     ) {
       setError(
         w(
-          "Enter the amount, description and an active category for money out.",
-          "راجع المبلغ والوصف، واختار فئة متاحة لو دي فلوس مدفوعة.",
+          "Enter the amount, description and an active category for money out or refunds.",
+          "راجع المبلغ والوصف، واختار فئة متاحة للمصروف أو الاسترداد.",
+        ),
+      );
+      return;
+    }
+    if (
+      isWalletTransfer &&
+      (!fromWalletId || !toWalletId || fromWalletId === toWalletId)
+    ) {
+      setError(
+        w(
+          "Choose two different wallets for a wallet transfer.",
+          "اختار محفظتين مختلفتين للتحويل.",
         ),
       );
       return;
@@ -115,7 +150,12 @@ export function PendingReview({
       postedOn: String(values.get("date")),
       currency,
       description,
-      ...(direction === "expense" ? { category: chosenCategory } : {}),
+      ...(needsCategory ? { category: chosenCategory } : {}),
+      ...(isWalletTransfer
+        ? { fromWalletId, toWalletId }
+        : walletId
+          ? { walletId }
+          : {}),
       ...(foreign ? { confirmedSettlement: settled } : {}),
       ...(matched
         ? {
@@ -150,6 +190,7 @@ export function PendingReview({
     (alert.source === "device"
       ? w("Connected phone", "موبايل مربوط")
       : w("Pasted message", "رسالة ملصوقة"));
+
   return (
     <Dialog
       title={
@@ -200,8 +241,8 @@ export function PendingReview({
         {alert.possibleDuplicate && !confirmDeny && (
           <p className="notice">
             {w(
-              "Another alert may describe the same transaction.",
-              "في رسالة تانية ممكن تكون لنفس المعاملة.",
+              "Another alert or ledger entry may describe the same transaction.",
+              "في رسالة تانية أو معاملة في الدفتر ممكن تكون لنفس العملية.",
             )}{" "}
             <Link
               href="/history"
@@ -238,6 +279,14 @@ export function PendingReview({
               <option value="income">
                 {w("Money in · Cash received", "فلوس داخلة · مبلغ مستلم")}
               </option>
+              <option value="refund">
+                {w("Refund / Offset", "استرداد / رد مبلغ")}
+              </option>
+              {activeWallets.length >= 2 && (
+                <option value="wallet_transfer">
+                  {w("Transfer between wallets", "تحويل بين المحافظ")}
+                </option>
+              )}
             </select>
           </label>
           {direction === "income" && (
@@ -245,6 +294,14 @@ export function PendingReview({
               {w(
                 "Approval records cash received. Your spending allowance comes from Plan. Deny a salary already included in your period income.",
                 "الموافقة بتسجّل مبلغ مستلم. ميزانية الصرف بتحددها من الخطة. لو مرتبك متسجّل في دخل الفترة، ارفض الرسالة.",
+              )}
+            </p>
+          )}
+          {direction === "refund" && (
+            <p className="bank-note">
+              {w(
+                "Refunds reduce that category's net spending and restore your available budget.",
+                "الاسترداد بيقلل صافي صرف الفئة دي ويرجّع المتاح في الميزانية.",
               )}
             </p>
           )}
@@ -314,7 +371,7 @@ export function PendingReview({
                 required
               />
             </label>
-            {direction === "expense" && (
+            {(direction === "expense" || direction === "refund") && (
               <label className="field full">
                 {w("Category", "الفئة")}
                 <select
@@ -327,13 +384,76 @@ export function PendingReview({
                   <option value="">
                     {w("Choose a category", "اختار الفئة")}
                   </option>
-                  {overview?.categories
-                    .filter((c) => !c.archived)
-                    .map((c) => (
-                      <option key={c.id} value={c.name}>
-                        {categoryLabel(c.name, ar)}
+                  {activeCategories.map((c) => (
+                    <option key={c.id} value={c.name}>
+                      {categoryLabel(c.name, ar)}
+                    </option>
+                  ))}
+                </select>
+                {hasSuggestedCategory &&
+                  category === alert.suggestedCategory && (
+                    <small>
+                      {w(
+                        "Suggested from your saved rules",
+                        "مقترحة من القواعد المحفوظة",
+                      )}
+                    </small>
+                  )}
+              </label>
+            )}
+            {direction === "wallet_transfer" && activeWallets.length >= 2 && (
+              <>
+                <label className="field">
+                  {w("From wallet", "من محفظة")}
+                  <select
+                    required
+                    value={fromWalletId}
+                    onChange={(e) => setFromWalletId(e.target.value)}
+                  >
+                    <option value="">
+                      {w("Choose wallet", "اختار محفظة")}
+                    </option>
+                    {activeWallets.map((wallet) => (
+                      <option key={wallet.id} value={wallet.id}>
+                        {wallet.name}
                       </option>
                     ))}
+                  </select>
+                </label>
+                <label className="field">
+                  {w("To wallet", "إلى محفظة")}
+                  <select
+                    required
+                    value={toWalletId}
+                    onChange={(e) => setToWalletId(e.target.value)}
+                  >
+                    <option value="">
+                      {w("Choose wallet", "اختار محفظة")}
+                    </option>
+                    {activeWallets.map((wallet) => (
+                      <option key={wallet.id} value={wallet.id}>
+                        {wallet.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            )}
+            {direction !== "wallet_transfer" && activeWallets.length > 0 && (
+              <label className="field full">
+                {w("Wallet (optional)", "المحفظة (اختياري)")}
+                <select
+                  value={walletId}
+                  onChange={(e) => setWalletId(e.target.value)}
+                >
+                  <option value="">
+                    {w("No specific wallet", "بدون محفظة محددة")}
+                  </option>
+                  {activeWallets.map((wallet) => (
+                    <option key={wallet.id} value={wallet.id}>
+                      {wallet.name}
+                    </option>
+                  ))}
                 </select>
               </label>
             )}
@@ -356,9 +476,7 @@ export function PendingReview({
                     if (
                       picked &&
                       !category &&
-                      overview?.categories.some(
-                        (c) => !c.archived && c.name === picked.category,
-                      )
+                      activeCategories.some((c) => c.name === picked.category)
                     )
                       setCategory(picked.category);
                   }}

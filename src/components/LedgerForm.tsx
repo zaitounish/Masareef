@@ -2,6 +2,7 @@
 
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "@/lib/i18n/context";
+import { isConnectionError, localizeError } from "@/lib/i18n/error-messages";
 import { confirmLedgerCurrency } from "@/lib/account-actions";
 import { useStore } from "@/lib/store";
 
@@ -25,6 +26,7 @@ export function LedgerForm({
   className?: string;
 }) {
   const words = useWords();
+  const { isRTL: ar } = useTranslation();
   const { overview, mutate } = useStore();
   const [openedCurrency] = useState(overview?.currency);
   const currencyChanged = Boolean(
@@ -52,24 +54,23 @@ export function LedgerForm({
       onSaved?.();
       if (!onSaved) setMessage(words("Saved.", "اتحفظ."));
     } catch (error) {
+      const fallback = words(
+        "We could not confirm the save. Your entries are here. Check your connection and try again.",
+        "مقدرناش نأكد الحفظ. بياناتك لسه موجودة. اتأكد من الاتصال وجرّب تاني.",
+      );
       if (error instanceof InputError) {
         intent.current = null;
         setMessage(error.message);
-      } else if (
-        error instanceof Error &&
-        /already has|overlaps|insufficient|Confirm your ledger currency|Choose an|Enter |too large|JPEG|PNG|WebP|must|precedes|exceeds|not started|unavailable/i.test(
-          error.message,
-        )
-      ) {
-        intent.current = null;
-        setMessage(error.message);
+      } else if (isConnectionError(error)) {
+        setMessage(localizeError(error, ar, fallback));
+      } else if (error instanceof Error) {
+        const localized = localizeError(error, ar, fallback);
+        if (localized !== fallback) {
+          intent.current = null;
+        }
+        setMessage(localized);
       } else {
-        setMessage(
-          words(
-            "We could not confirm the save. Your entries are here. Check your connection and try again.",
-            "مقدرناش نأكد الحفظ. بياناتك لسه موجودة. اتأكد من الاتصال وجرّب تاني.",
-          ),
-        );
+        setMessage(fallback);
       }
     } finally {
       pending.current = false;

@@ -121,29 +121,38 @@ export function EntryRow({
   const icon =
     entry.kind === "transfer"
       ? "goal"
-      : entry.kind === "receipt"
-        ? "wallet"
-        : icons[entry.category] || "receipt";
+      : entry.kind === "wallet_transfer"
+        ? "repeat"
+        : entry.kind === "receipt"
+          ? "wallet"
+          : icons[entry.category] || "receipt";
   const label =
     entry.kind === "transfer"
       ? ar
         ? "تحويل للادخار"
         : "Savings transfer"
-      : entry.kind === "receipt"
+      : entry.kind === "wallet_transfer"
         ? ar
-          ? "مبلغ مستلم"
-          : "Money received"
-        : categoryLabel(entry.category, ar);
+          ? "تحويل بين المحافظ"
+          : "Wallet transfer"
+        : entry.kind === "receipt"
+          ? ar
+            ? "مبلغ مستلم"
+            : "Money received"
+          : entry.kind === "refund"
+            ? ar
+              ? `استرداد · ${categoryLabel(entry.category, ar)}`
+              : `Refund · ${categoryLabel(entry.category, ar)}`
+            : categoryLabel(entry.category, ar);
+  const incoming = entry.kind === "receipt" || entry.kind === "refund";
+  const isTransfer =
+    entry.kind === "transfer" || entry.kind === "wallet_transfer";
   const content = (
     <>
       <span
         className={
           "entry-icon" +
-          (entry.kind === "receipt"
-            ? " incoming"
-            : entry.kind === "transfer"
-              ? " transfer"
-              : "")
+          (incoming ? " incoming" : isTransfer ? " transfer" : "")
         }
       >
         <Icon name={icon} size={18} />
@@ -161,12 +170,8 @@ export function EntryRow({
           )}
         </small>
       </span>
-      <span
-        className={
-          "entry-amount" + (entry.kind === "receipt" ? " incoming" : "")
-        }
-      >
-        {entry.kind === "receipt" && <span aria-hidden="true">+</span>}
+      <span className={"entry-amount" + (incoming ? " incoming" : "")}>
+        {incoming && <span aria-hidden="true">+</span>}
         <Money amount={entry.amount} currency={currency} />
       </span>
       {edit ? (
@@ -177,7 +182,7 @@ export function EntryRow({
     </>
   );
   const verb =
-    entry.kind === "expense"
+    entry.kind === "expense" || entry.kind === "refund"
       ? ar
         ? "تعديل "
         : "Edit "

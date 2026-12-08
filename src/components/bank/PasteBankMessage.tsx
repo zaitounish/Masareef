@@ -10,20 +10,32 @@ import { useStore } from "@/lib/store";
 import { useWords } from "@/components/LedgerForm";
 import { Dialog } from "@/components/ui/Daftar";
 
+function splitBatchMessages(raw: string): string[] {
+  return raw
+    .split(/\r?\n\s*---\s*\r?\n|\r?\n\s*\r?\n+/g)
+    .map((chunk) => chunk.trim())
+    .filter(Boolean)
+    .slice(0, 50);
+}
+
 export function PasteBankMessage({
   onClose,
   onImported,
+  onBatchImported,
 }: {
   onClose: () => void;
   onImported: (alert: BankAlertView) => void;
+  onBatchImported?: (queuedCount: number, ignoredCount: number) => void;
 }) {
   const w = useWords();
   const { mutate, overview, userId } = useStore();
   const [senders, setSenders] = useState<string[]>([]);
+  const [batchMode, setBatchMode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
   const locked = useRef(false);
   const intent = useRef("");
+
   useEffect(() => {
     if (!userId) return;
     let active = true;
@@ -64,11 +76,64 @@ export function PasteBankMessage({
       );
       return;
     }
+
     locked.current = true;
     setBusy(true);
     setFeedback("");
-    intent.current ||= crypto.randomUUID();
     try {
+      if (batchMode) {
+        const chunks = splitBatchMessages(text);
+        if (!chunks.length) {
+          setFeedback(
+            w(
+              "Paste at least one bank transaction message.",
+              "الصق رسالة معاملة بنكية واحدة على الأقل.",
+            ),
+          );
+          return;
+        }
+        let queued = 0;
+        let ignored = 0;
+        for (const chunk of chunks) {
+          if (chunk.length > 4096) {
+            ignored += 1;
+            continue;
+          }
+          const key = crypto.randomUUID();
+          const res = await mutate((ledger) =>
+            importBankSms(
+              { text: chunk, sender: sender || undefined },
+              key,
+              ledger,
+            ),
+          );
+          if (res.status === "queued") queued += 1;
+          else ignored += 1;
+        }
+        if (queued > 0) {
+          form.reset();
+          if (onBatchImported) {
+            onBatchImported(queued, ignored);
+            return;
+          }
+          setFeedback(
+            w(
+              `Added ${queued} message(s) to Pending (${ignored} ignored).`,
+              `اتضافت ${queued} رسالة لقائمة المراجعة (وتجاهلنا ${ignored}).`,
+            ),
+          );
+        } else {
+          setFeedback(
+            w(
+              "None of the pasted messages contained a valid transaction.",
+              "مفيش ولا رسالة من اللي اتلصقوا فيها معاملة صالحة.",
+            ),
+          );
+        }
+        return;
+      }
+
+      intent.current ||= crypto.randomUUID();
       const result = await mutate((ledger) =>
         importBankSms(
           { text, sender: sender || undefined },
@@ -127,11 +192,33 @@ export function PasteBankMessage({
         aria-busy={busy}
       >
         <p className="muted">
-          {w(
-            "Paste one transaction alert. Only its extracted details are kept for review.",
-            "الصق رسالة معاملة واحدة. بنحتفظ بتفاصيل المعاملة المستخرجة للمراجعة.",
-          )}
+          {batchMode
+            ? w(
+                "Paste multiple alerts separated by a blank line or ---. Only extracted details are kept.",
+                "الصق أكتر من رسالة وبينهم سطر فاضي أو ---. بنحتفظ بالتفاصيل المستخرجة بس.",
+              )
+            : w(
+                "Paste one transaction alert. Only its extracted details are kept for review.",
+                "الصق رسالة معاملة واحدة. بنحتفظ بتفاصيل المعاملة المستخرجة للمراجعة.",
+              )}
         </p>
+        <label className="bank-check">
+          <input
+            type="checkbox"
+            checked={batchMode}
+            disabled={busy}
+            onChange={(e) => {
+              setBatchMode(e.target.checked);
+              setFeedback("");
+            }}
+          />
+          <span>
+            {w(
+              "Batch mode (multiple messages)",
+              "وضع الدفعات (أكتر من رسالة)",
+            )}
+          </span>
+        </label>
         <fieldset className="stack" disabled={busy}>
           <label className="field">
             {w("Bank sender (optional)", "مرسل البنك (اختياري)")}
@@ -159,12 +246,12 @@ export function PasteBankMessage({
             {w("Message text", "نص الرسالة")}
             <textarea
               name="text"
-              rows={5}
+              rows={batchMode ? 7 : 5}
               dir="auto"
               autoComplete="off"
               spellCheck={false}
               required
-              maxLength={4096}
+              maxLength={batchMode ? 16384 : 4096}
             />
           </label>
         </fieldset>
@@ -184,7 +271,9 @@ export function PasteBankMessage({
           >
             {busy
               ? w("Reading message…", "بنقرأ الرسالة…")
-              : w("Add to Pending", "إضافة للمراجعة")}
+              : batchMode
+                ? w("Add all to Pending", "إضافة الكل للمراجعة")
+                : w("Add to Pending", "إضافة للمراجعة")}
           </button>
         </div>
       </form>

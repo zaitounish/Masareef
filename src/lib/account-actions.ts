@@ -17,6 +17,9 @@ import { LedgerError, ledgerWrite, setLedgerCurrency } from "@/lib/finance-db";
 import { rateLimit } from "@/lib/rate-limit";
 import type { LedgerContext } from "@/lib/types";
 import { writeAppearance } from "@/lib/appearance";
+import { readReminderPreference } from "@/lib/reminders";
+import { serializeReminderPreference } from "@/lib/serializers";
+import { reminderPreferenceSchema } from "@/lib/validation";
 
 const fields = {
   name: true,
@@ -25,6 +28,8 @@ const fields = {
   currencyConfirmedAt: true,
   theme: true,
   language: true,
+  preferredAddMode: true,
+  discreetMode: true,
   groqKey: true,
   geminiKey: true,
 } as const;
@@ -38,6 +43,8 @@ const patchSchema = z
       .optional(),
     language: z.enum(["ar-eg", "en"]).optional(),
     theme: z.enum(["light", "dark"]).optional(),
+    preferredAddMode: z.enum(["voice", "manual"]).optional(),
+    discreetMode: z.boolean().optional(),
   })
   .strict();
 
@@ -48,6 +55,8 @@ function snapshot(row: {
   currencyConfirmedAt: Date | null;
   theme: string;
   language: string;
+  preferredAddMode: string;
+  discreetMode: boolean;
   groqKey: string | null;
   geminiKey: string | null;
 }) {
@@ -57,6 +66,11 @@ function snapshot(row: {
     currency: row.currency,
     currencyNeedsReview: !row.currencyConfirmedAt,
     ...accountAppearance(row),
+    preferredAddMode:
+      row.preferredAddMode === "manual"
+        ? ("manual" as const)
+        : ("voice" as const),
+    discreetMode: Boolean(row.discreetMode),
     integrations: {
       groq: Boolean(row.groqKey),
       gemini: Boolean(row.geminiKey),
@@ -108,7 +122,8 @@ export async function saveAccountSettings(
   expected?: LedgerContext,
 ) {
   const id = await requireUserId();
-  const { currency, language, theme, name, image } = patchSchema.parse(patch);
+  const { currency, language, theme, name, image, preferredAddMode, discreetMode } =
+    patchSchema.parse(patch);
   const row = await ledgerWrite(
     id,
     expected,
@@ -120,6 +135,8 @@ export async function saveAccountSettings(
           language,
           theme,
           name,
+          preferredAddMode,
+          discreetMode,
           ...(image === null && {
             image: null,
             avatarData: null,
@@ -222,4 +239,111 @@ export async function setAccountAvatar(
     { allowUnconfirmed: true },
   );
   return image;
+}
+
+export async function resetLedgerData(
+  confirmation: string,
+  expected?: LedgerContext,
+) {
+  const id = await requireUserId();
+  const clean = confirmation.trim();
+  if (
+    clean.toUpperCase() !== "RESET" &&
+    clean !== "مسح" &&
+    clean !== "إعادة ضبط"
+  ) {
+    throw new LedgerError("Type RESET to confirm clearing your ledger", 400);
+  }
+  await ledgerWrite(
+    id,
+    expected,
+    async (tx) => {
+      await tx.bankAlert.deleteMany({ where: { userId: id } });
+      await tx.transaction.deleteMany({ where: { userId: id } });
+      await tx.debt.deleteMany({ where: { userId: id } });
+      await tx.wallet.deleteMany({ where: { userId: id } });
+      await tx.reminderPreference.deleteMany({ where: { userId: id } });
+      await tx.pushSubscription.deleteMany({ where: { userId: id } });
+      await tx.budgetCycle.deleteMany({ where: { userId: id } });
+      await tx.monthlySettings.deleteMany({ where: { userId: id } });
+      await tx.goal.deleteMany({ where: { userId: id } });
+      await tx.installment.deleteMany({ where: { userId: id } });
+      await tx.recurringExpense.deleteMany({ where: { userId: id } });
+      await tx.gameya.deleteMany({ where: { userId: id } });
+      await tx.merchantRule.deleteMany({ where: { userId: id } });
+      await tx.ledgerOperation.deleteMany({ where: { userId: id } });
+      await tx.category.updateMany({
+        where: { userId: id },
+        data: { monthlyLimit: null, icon: null },
+      });
+      await tx.user.update({
+        where: { id },
+        data: { currencyLockedAt: null },
+      });
+    },
+    { allowUnconfirmed: true },
+  );
+  return { success: true };
+}
+
+export async function deleteUserAccount(confirmationEmail: string) {
+  const id = await requireUserId();
+  const cleanEmail = confirmationEmail.trim().toLowerCase();
+  if (!cleanEmail) {
+    throw new LedgerError("Enter your account email to confirm deletion", 400);
+  }
+  await ledgerWrite(
+    id,
+    undefined,
+    async (tx) => {
+      const user = await tx.user.findUniqueOrThrow({
+        where: { id },
+        select: { email: true },
+      });
+      if (cleanEmail !== user.email.trim().toLowerCase()) {
+        throw new LedgerError(
+          "Enter your account email to confirm deletion",
+          400,
+        );
+      }
+      await tx.user.delete({ where: { id } });
+    },
+    { allowUnconfirmed: true },
+  );
+  return { success: true };
+}
+
+export async function getReminderPreference(expectedOwner?: string) {
+  const id = await requireUserId();
+  if (expectedOwner !== undefined && expectedOwner !== id)
+    throw new Error("The account has changed. Refresh your preferences.");
+  return readReminderPreference(id);
+}
+
+export async function updateReminderPreference(
+  patch: z.infer<typeof reminderPreferenceSchema>,
+  expected?: LedgerContext,
+) {
+  const id = await requireUserId();
+  const valid = reminderPreferenceSchema.parse(patch);
+  return ledgerWrite(
+    id,
+    expected,
+    async (tx) => {
+      const row = await tx.reminderPreference.upsert({
+        where: { userId: id },
+        create: {
+          userId: id,
+          inAppEnabled: valid.inAppEnabled ?? true,
+          pushEnabled: valid.pushEnabled ?? false,
+          emailDigestEnabled: valid.emailDigestEnabled ?? false,
+          daysBefore: valid.daysBefore ?? 3,
+          dailyBudgetAlert: valid.dailyBudgetAlert ?? true,
+        },
+        update: valid,
+      });
+      return serializeReminderPreference(row);
+    },
+    { allowUnconfirmed: true },
+  );
 }

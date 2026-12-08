@@ -19,7 +19,21 @@ export const CATEGORY_COLORS: Record<string, string> = {
   Bills: "#885b70",
   "Gam'eya": "#706291",
 };
-export type EntryKind = "expense" | "commitment" | "transfer" | "receipt";
+export type EntryKind =
+  | "expense"
+  | "commitment"
+  | "transfer"
+  | "receipt"
+  | "refund"
+  | "wallet_transfer";
+export type WalletType =
+  | "cash"
+  | "bank"
+  | "credit_card"
+  | "instapay"
+  | "vodafone_cash";
+export type DebtDirection = "lent" | "borrowed";
+export type DebtStatus = "open" | "settled";
 export type CommitmentKind = "installment" | "recurring" | "gameya";
 export type CycleMode = "monthly" | "custom";
 
@@ -32,8 +46,41 @@ export interface CategoryRecord {
   id: string;
   name: string;
   color: string;
+  order: number;
   isDefault: boolean;
   archived: boolean;
+  monthlyLimit?: number | null;
+  icon?: string | null;
+}
+export interface WalletRecord {
+  id: string;
+  name: string;
+  type: WalletType;
+  balance: number;
+  creditLimit: number | null;
+  statementBalance: number | null;
+  dueDay: number | null;
+  isDefault: boolean;
+  archived: boolean;
+}
+export interface DebtRecord {
+  id: string;
+  personName: string;
+  direction: DebtDirection;
+  originalAmount: number;
+  settledAmount: number;
+  dueDate: string | null;
+  notes: string | null;
+  status: DebtStatus;
+  archived: boolean;
+  createdAt: string;
+}
+export interface ReminderPreferenceRecord {
+  inAppEnabled: boolean;
+  pushEnabled: boolean;
+  emailDigestEnabled: boolean;
+  daysBefore: number;
+  dailyBudgetAlert: boolean;
 }
 export interface Transaction {
   id: string;
@@ -41,18 +88,28 @@ export interface Transaction {
   amount: number;
   description: string;
   category: Category;
+  notes?: string | null;
   createdAt: string;
   kind: EntryKind;
   sourceType: string | null;
   sourceId: string | null;
   dueDate: string | null;
   fundingCycleId: string | null;
+  walletId?: string | null;
+  toWalletId?: string | null;
+  originalAmount?: number | null;
+  originalCurrency?: string | null;
 }
 export interface ExpenseDraft {
   date: string;
   amount: number;
   description: string;
   category: string;
+  kind?: "expense" | "receipt" | "refund";
+  notes?: string | null;
+  walletId?: string | null;
+  originalAmount?: number | null;
+  originalCurrency?: string | null;
 }
 export interface SavingsGoal {
   id: string;
@@ -82,7 +139,13 @@ export interface RecurringExpense {
   id: string;
   name: string;
   amount: number;
-  billingCycle: "monthly" | "yearly" | "weekly";
+  billingCycle:
+    | "weekly"
+    | "biweekly"
+    | "monthly"
+    | "quarterly"
+    | "semiannual"
+    | "yearly";
   dueDay: number;
   category: string;
   isActive: boolean;
@@ -102,6 +165,7 @@ export interface Gameya {
   payoutMonth: number;
   payoutAmount: number;
   isReceived: boolean;
+  isActive: boolean;
   startDate: string;
   lastPaidDate?: string | null;
   archived: boolean;
@@ -148,6 +212,8 @@ export interface PeriodTotals extends MonthlySettings {
   available: number;
   cashOut: number;
   receipts: number;
+  spentToday: number;
+  paceDelta: number | null;
   safeDaily: number | null;
   daysLeft: number | null;
 }
@@ -162,6 +228,12 @@ export interface FinanceOverview extends AgendaInput {
   categories: CategoryRecord[];
   goals: SavingsGoal[];
   occurrences: Occurrence[];
+  overdueOccurrences?: Occurrence[];
+  discreetMode?: boolean;
+  preferredAddMode?: "voice" | "manual";
+  wallets?: WalletRecord[];
+  debts?: DebtRecord[];
+  reminderPreference?: ReminderPreferenceRecord | null;
   totals: PeriodTotals;
   recent: Transaction[];
   breakdown: { category: string; total: number; percent: number }[];
@@ -176,6 +248,7 @@ export interface LedgerQuery {
   search?: string;
   cursor?: string;
   kind?: EntryKind;
+  sort?: "newest" | "oldest" | "highest" | "lowest";
   limit?: number;
 }
 export interface LedgerPage {
@@ -187,6 +260,7 @@ export interface LedgerPage {
     spent: number;
     receipts: number;
     transfers: number;
+    refunds: number;
   };
 }
 export interface MonthlyRecord extends MonthlySettings {
