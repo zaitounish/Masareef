@@ -17,15 +17,9 @@ Built with Next.js 16, React 19, Prisma 7 on PostgreSQL (Supabase), NextAuth ema
 
 ## Screenshots
 
-<!--
-TODO: add 2-3 screenshots to docs/screenshots/ and uncomment this table.
-
 | Arabic (RTL) | English | Mobile |
 | --- | --- | --- |
 | ![Today screen in Arabic](docs/screenshots/today-ar.png) | ![Ledger in English](docs/screenshots/ledger-en.png) | ![Voice entry on mobile](docs/screenshots/voice-mobile.png) |
--->
-
-_Screenshots coming soon._
 
 ## Overview
 
