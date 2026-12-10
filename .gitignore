@@ -50,4 +50,8 @@ next-env.d.ts
 dev.log
 dev.err.log
 prod.log
-.claude/settings.local.json
+# local AI agent tooling (skills are reinstallable from prisma/skills)
+/.agents/
+/.windsurf/
+/.claude/
+skills-lock.json
